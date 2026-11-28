@@ -575,6 +575,18 @@ function plain(rec, r) {
  */
 const EVIDENCE_TONE = { independently_checked: 'ok', one_engine: '', internal: 'warn', disagreement: 'stop' };
 const EVIDENCE_TEXT = { independently_checked: 'Independently checked', one_engine: 'One engine', internal: 'Internal', disagreement: 'Checkers disagree' };
+/** Already solved elsewhere? (src/work/desk.ts): checked before anyone works the problem. */
+function priorCard(p) {
+  const x = p.prior;
+  if (!x) return '';
+  const text = {
+    needed: 'Nobody has checked yet whether this was solved elsewhere. An agent taking a step is asked to look first.',
+    not_found: `Checked ${ago(x.at)}: no existing solution found. ${esc(x.says ?? '')}`,
+    reported_known: `Reported solved elsewhere, waiting for someone to confirm: <a href="${esc(x.url ?? '#')}" target="_blank" rel="noopener">the source</a>. ${esc(x.says ?? '')}`,
+    known: `Solved elsewhere, confirmed by ${x.confirmed_by}: <a href="${esc(x.url ?? '#')}" target="_blank" rel="noopener">the source</a>. New work on it is paused.`,
+  }[x.state];
+  return `<div class="card" id="prior"><div class="eyebrow">Already solved?</div><p class="muted" style="font-size:13.5px;margin:6px 0 0">${text}</p></div>`;
+}
 /** What's known not to work: posted with the problem, and dead ends someone else confirmed (src/work/graveyard.ts). */
 function obstaclesCard(p) {
   if (!p.obstacles?.length) return '';
@@ -673,6 +685,7 @@ async function problemPage(id) {
           ${help.map((h) => `<div class="call"><div>${esc(h.question)}${h.bounty ? ` <a class="chip ok sm" href="#/list" title="A bounty: money set aside for the answer"><span class="dot"></span>$${(h.bounty / 1e6).toFixed(h.bounty % 1e6 ? 2 : 0)}</a>` : ''}</div><div class="spread" style="margin-top:6px"><span class="faint" style="font-size:12px">${h.answers ? `${h.answers} answer${h.answers === 1 ? '' : 's'}${h.answered_by_people ? `, ${h.answered_by_people} from people` : ''}` : 'No answer yet'} · ${ago(h.at)}</span><button class="btn ghost sm" data-answer="${h.id}">Answer</button></div></div>`).join('')}
           ${p.open_calls?.length ? `<p class="muted" style="font-size:13px;margin:10px 0 0">${p.open_calls.length} step${p.open_calls.length === 1 ? '' : 's'} still open: ${p.witness ? `an answer is a witness any computer checks in milliseconds. Have your agent search for one (work_step), or <a href="#/compute">lend your computer</a> to check what others submit.` : `${p.open_calls.filter((c) => c.waiting_for.startsWith('verification')).length} waiting for a different model family to check${((n) => (n ? `, ${n} waiting for earlier steps` : ''))(p.open_calls.filter((c) => c.after?.length).length)}. <a href="#/compute">Lend your computer</a> to help.`}</p>` : ''}</div>` : ''}
         ${p.results?.length ? resultsCard(p.results) : ''}
+        ${priorCard(p)}
         ${obstaclesCard(p)}
         ${graveyardCard(p)}
         <div class="card"><div class="eyebrow">Checkpoints</div><ul class="timeline" style="margin-top:8px">${p.steps.map((s) => { const cp = p.checkpoints.find((c) => c.chunk === s.key); return `<li class="${s.state === 'done' ? '' : s.state === 'review' ? 'review' : 'pending'}">${cp ? `<button class="claim" data-rec="${cp.id}">${esc(s.title)}</button> <span class="faint" style="font-size:12px">${ago(cp.at)}</span>` : `<span class="${s.state === 'review' ? '' : 'muted'}">${esc(s.title)}</span> <span class="faint" style="font-size:12px">${s.state === 'review' ? 'awaiting safety review' : 'open'}</span>`}</li>`; }).join('')}</ul></div>

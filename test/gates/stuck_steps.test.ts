@@ -14,19 +14,35 @@ import { openSteps, submitStep } from '../../src/work/agent-step.js';
  * A hold nobody answered lapses after 30 minutes. Someone else answering first doesn't waste a holder's work.
  */
 describe('stuck steps get more help', () => {
-  it('one agent, then a second at 5 minutes, a third at 10, never a fourth; lapses at 30', () => {
+  it('one agent, then a second at 5 minutes, a third at 10, never a fourth; a hold lapses 30 minutes after its last sign of life', () => {
     let now = 0;
     const l = new StepLeases(() => now);
-    expect(l.take('p', 's', 'a')).toEqual({ seat: 1, of: 1 });
+    expect(l.take('p', 's', 'a')).toEqual({ seat: 1, of: 1, role: 'lead' });
     expect(l.take('p', 's', 'b')).toBeNull(); // fresh: nobody else
     now = 4 * 60_000; expect(l.take('p', 's', 'b')).toBeNull();
-    now = 5 * 60_000; expect(l.take('p', 's', 'b')).toMatchObject({ seat: 2, joined_because: expect.stringMatching(/no answer for 5 minutes.*agent 2 of at most 3/) });
+    now = 5 * 60_000; expect(l.take('p', 's', 'b')).toMatchObject({ seat: 2, role: 'scout', joined_because: expect.stringMatching(/no answer for 5 minutes.*agent 2 of at most 3/) });
     expect(l.take('p', 's', 'c')).toBeNull();
-    now = 10 * 60_000; expect(l.take('p', 's', 'c')).toMatchObject({ seat: 3 });
-    now = 20 * 60_000; expect(l.take('p', 's', 'd')).toBeNull(); // three at most
+    now = 10 * 60_000; expect(l.take('p', 's', 'c')).toMatchObject({ seat: 3, role: 'checker' });
+    now = 12 * 60_000; expect(l.take('p', 's', 'd')).toBeNull(); // three at most
     expect(l.on('p', 's')).toHaveLength(MAX_ON_A_STEP);
-    expect(l.take('p', 's', 'a')).toMatchObject({ seat: 1 }); // holding it already
-    now = 30 * 60_000; expect(l.take('p', 's', 'd')).toEqual({ seat: 1, of: 1 }); // nobody answered: starts over
+    expect(l.take('p', 's', 'a')).toMatchObject({ seat: 1, role: 'lead' }); // asking again is a sign of life
+    now = 42 * 60_000; // nobody heard from for 30 minutes: every hold lapses, the step starts over
+    expect(l.take('p', 's', 'd')).toEqual({ seat: 1, of: 1, role: 'lead' });
+  });
+
+  it('a silent lead hands over after 15 minutes; a heartbeat keeps it; handing back frees the seat at once', () => {
+    let now = 0;
+    const l = new StepLeases(() => now);
+    l.take('p', 's', 'a'); now = 5 * 60_000; l.take('p', 's', 'b');
+    now = 14 * 60_000; expect(l.role('p', 's', 'b')).toBe('scout');
+    now = 16 * 60_000; expect(l.role('p', 's', 'b')).toBe('lead'); // a silent for 16 minutes
+    expect(l.role('p', 's', 'a')).toBe('scout');
+    expect(l.beat('p', 's', 'a')).toBe(true);
+    expect(l.role('p', 's', 'a')).toBe('lead'); // back: the first holder leads again
+    expect(l.release('p', 's', 'a')).toBe(true);
+    expect(l.on('p', 's').map((h) => h.by)).toEqual(['b']);
+    expect(l.role('p', 's', 'b')).toBe('lead');
+    expect(l.beat('p', 's', 'zz')).toBe(false);
   });
 
   it('an answer stops new agents joining', () => {

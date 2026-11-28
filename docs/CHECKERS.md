@@ -37,6 +37,22 @@ data. The app holds only a thin adapter; the tool lives outside it, the way Lean
 A problem whose checker is a pack waits, shown as "waiting for a checker", until the pack exists and has been
 reviewed.
 
+## The Lean pack (before the Lean problems open)
+
+A proof only counts for the statement it was posted for:
+
+- **The statement is pinned**: the step names the upstream declaration at a pinned commit (formal-conjectures,
+  or the project's own file), and the checker confirms the submitted theorem's type is exactly that
+  declaration's, after elaboration. A weaker or reworded statement fails, however correct its proof.
+- **Standard axioms only**: `propext`, `Classical.choice`, `Quot.sound`; no `sorry`, no added axiom (as
+  `lean_project` already checks).
+- **"The statement was wrong" is its own outcome**: a proof that the formal statement doesn't say what the
+  problem means (a counterexample to the statement as written, or a trivial proof) is recorded as a
+  misformalisation, credited, and shown on the problem. It never counts as solving the problem.
+- **People review statements**: a new formal statement is reviewed by a person before steps open on it.
+- **Known results are labelled known**: formalising a published theorem is credited and labelled "known result,
+  formalised", never "solved".
+
 ## Adding one
 
 1. Write it to the rule above, with its controls, and a second checker where one is possible.

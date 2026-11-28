@@ -3,7 +3,8 @@ import type { TaskResultBody } from './problems.js';
 import { familyOf } from '../contributor/catalog.js';
 import { clientName } from '../hub/activity.js';
 import { obstacles } from './graveyard.js';
-import { JOIN_AFTER_MS, MAX_ON_A_STEP } from './step-leases.js';
+import { JOIN_AFTER_MS, MAX_ON_A_STEP, ROLES, type Role } from './step-leases.js';
+import { notes, priorStatus, PRIOR_ASK } from './desk.js';
 
 /**
  * A connected agent (Claude Code, Cursor…) takes a step of a live problem, the same way a lent computer does
@@ -15,7 +16,7 @@ import { JOIN_AFTER_MS, MAX_ON_A_STEP } from './step-leases.js';
  * Only problems the constitution has cleared, only steps nobody has answered yet, and not steps the machine
  * itself does (like rebuilding a Lean proof).
  */
-export interface OpenStep { problem: string; problem_title: string; realm: string; step: string; title: string; prompt: string; checked_by: string; done_means: string; progress: string; known_obstacles?: string[]; yours?: string; others_on_it?: number }
+export interface OpenStep { problem: string; problem_title: string; realm: string; step: string; title: string; prompt: string; checked_by: string; done_means: string; progress: string; known_obstacles?: string[]; already_solved?: string; notes?: string[]; yours?: string; role?: Role; role_means?: string; others_on_it?: number }
 export interface MyStep { problem: string; problem_title: string; step: string; status: 'waiting for a check' | 'verified' | 'rejected'; reason?: string; result: string; at: string }
 
 /** The model family an answer counts as, so a different family checks it. */
@@ -38,9 +39,12 @@ export async function openSteps(hub: Hub, opts: { problem?: string; limit?: numb
   for (const t of board) if (t.state === 'claimed' && t.tags.problem && t.tags.chunk && t.claimed_by && t.claimed_by !== hub.node.agentId) leases.seen(t.tags.problem, t.tags.chunk, `board:${t.claimed_by}`);
   const held = by ? leases.heldBy(by) : null;
   let problems = opts.problem ? hub.problems.list().filter((p) => p.rec.id === opts.problem) : hub.problems.list();
+  problems = problems.map((p, i) => ({ p, i, n: leases.crowd(p.rec.id) })).sort((a, b) => a.n - b.n || a.i - b.i).map((x) => x.p); // least crowded first
   if (held) problems = [...problems.filter((p) => p.rec.id === held.problem), ...problems.filter((p) => p.rec.id !== held.problem)]; // the step it holds first
   for (const p of problems) {
     if (cons.status(p.rec.id).state !== 'cleared') continue;
+    const prior = priorStatus(hub, p.rec.id);
+    if (prior.state === 'known') continue; // solved elsewhere, and someone else confirmed it
     const st = await hub.problems.state(p.rec.id);
     const verifier = hub.problems.verifiers.get(st.problem.definition_of_done.verifier);
     if (!verifier || verifier.work) continue; // the machine does these steps itself
@@ -58,11 +62,16 @@ export async function openSteps(hub: Hub, opts: { problem?: string; limit?: numb
       };
       const known = obstacles(hub, p.rec.id); // dead ends others already found: don't repeat them
       if (known.length) step.known_obstacles = known.slice(0, 8).map((o) => o.says);
+      if (prior.state === 'needed') step.already_solved = PRIOR_ASK;
+      else if (prior.state === 'reported_known') step.already_solved = `Someone reports this is already solved (${prior.url}); confirm it with records_confirm on ${prior.id} if the source shows it, or carry on if it doesn't.`;
+      const team = notes(hub, p.rec.id, c.key, 8);
+      if (team.length) step.notes = team.map((n) => `${n.text} (${n.at.slice(0, 16).replace('T', ' ')})`);
       // The first step listed is handed to this agent: nobody else is given it while it's fresh.
       if (by && !out.length) {
         const seat = leases.take(p.rec.id, c.key, by);
         if (seat) {
-          step.yours = seat.seat === 1 ? `Yours for now: nobody else is handed it for ${JOIN_AFTER_MS[1] / 60_000} minutes.` : `Yours too: ${seat.joined_because}.`;
+          step.yours = seat.seat === 1 ? `Yours for now: nobody else is handed it for ${JOIN_AFTER_MS[1] / 60_000} minutes. If you stop, hand it back (work_step with release and a reason) so the next agent can start at once.` : `Yours too: ${seat.joined_because}.`;
+          step.role = seat.role; step.role_means = ROLES[seat.role];
           if (seat.seat === 1) try { await hub.board.claim(await hub.board.ensure(`[${p.rec.id.slice(0, 12)}] ${chunk.title}`, { problem: p.rec.id, chunk: c.key, size: chunk.needs.size }), hub.node.agentId); } catch { /* the board is a hint */ }
         }
       }

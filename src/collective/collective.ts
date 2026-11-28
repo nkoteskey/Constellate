@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Hub } from '../hub/hub.js';
 import { Constitution } from './constitution.js';
 import { isDeadEnd } from '../work/graveyard.js';
+import { isConfirmedPrior } from '../work/desk.js';
 import { IdeaVersions } from './versions.js';
 import { CheckpointBody, ProblemBody, TaskResultBody } from '../work/problems.js';
 
@@ -69,14 +70,16 @@ export class Collective {
   searched(op: string): number { return (this.hub.ranges?.credited(op) ?? 0) / 1e6 * 0.25; }
 
   /**
-   * A refutation is worth as much as a checked step (src/work/graveyard.ts): a dead end, or an audit that overturned
-   * a result, once another operator confirmed it, earns what a verified result does.
+   * A refutation is worth as much as a checked step (src/work/graveyard.ts): a dead end, an audit that overturned a
+   * result, or finding the problem already solved elsewhere, once another operator confirmed it, earns what a
+   * verified result does.
    */
   refuted(op: string): number {
     const store = this.hub.node.store;
     const mine = [...store.ofKind('failure').filter((r) => r.operatorId === op && isDeadEnd(r)),
       ...store.ofKind('contradiction').filter((r) => r.operatorId === op && (r.rec.body as { follow_up?: string }).follow_up === 'audit')];
-    return mine.filter((r) => store.referencing(r.rec.id, 'confirmation').some((c) => c.operatorId !== op)).length * HOURS_PER_RESULT;
+    const priors = store.ofKind('novelty').filter((r) => r.operatorId === op && isConfirmedPrior(this.hub, r)).length; // found it already solved elsewhere (src/work/desk.ts)
+    return (mine.filter((r) => store.referencing(r.rec.id, 'confirmation').some((c) => c.operatorId !== op)).length + priors) * HOURS_PER_RESULT;
   }
 
   voteWeight(op: string): number {
