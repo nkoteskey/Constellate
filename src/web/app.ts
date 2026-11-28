@@ -13,6 +13,7 @@ import { openSteps, submitStep, mySteps } from '../work/agent-step.js';
 import { graveyard, obstacles } from '../work/graveyard.js';
 import { note as deskNote, handBack, priorCheck, priorStatus, notes as deskNotes } from '../work/desk.js';
 import { FRONT_PAGE_TITLE } from '../seed/example-problems.js';
+import { nowView } from './now.js';
 import { Profiles, profileProblem, ProfileBody } from '../collab/profiles.js';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +101,8 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     return { recent: refs.filter((r) => Date.parse(r.rec.created) > day).length, total: refs.length, agents: [...ops.values()].filter((v) => v === 'agent').length, humans: [...ops.values()].filter((v) => v === 'human').length, last: refs.map((r) => r.rec.created).sort().at(-1) ?? null };
   };
 
+  web.route('GET', /^\/api\/now$/, () => nowView(hub));
+  web.route('GET', /^\/api\/now$/, () => nowView(hub)); // the Now page (src/web/now.ts)
   web.route('GET', /^\/api\/sky$/, async () => {
     const problems = [];
     for (const p of hub.problems.list()) {

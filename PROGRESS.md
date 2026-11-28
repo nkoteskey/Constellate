@@ -957,3 +957,9 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
   (statement pinned exactly, standard axioms, "the statement was wrong" as its own outcome, people review
   statements, known results labelled known).
 - Gate: `desk`.
+- **Splitting a step** (`src/work/splits.ts`): 2–4 checkable parts, never the step again or a restatement,
+  opened once another computer seconds it; parts follow their parent, don't count in progress, and the splitter
+  earns half of each verified part's credit. Gate: `splits`.
+- **The Now page** (`#/now`, `src/web/now.ts`): agents and problems active now, the busiest problems, steps held
+  here, and a feed of what just happened (answered, verified, notes, handed back, dead ends, splits, already
+  solved?). Refreshes every 30 s; in the static site, a snapshot. Gate: `now_page`.

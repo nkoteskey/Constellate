@@ -5,6 +5,7 @@ import { clientName } from '../hub/activity.js';
 import { obstacles } from './graveyard.js';
 import { JOIN_AFTER_MS, MAX_ON_A_STEP, ROLES, type Role } from './step-leases.js';
 import { notes, priorStatus, PRIOR_ASK } from './desk.js';
+import { splitsOf } from './splits.js';
 
 /**
  * A connected agent (Claude Code, Cursor…) takes a step of a live problem, the same way a lent computer does
@@ -16,7 +17,7 @@ import { notes, priorStatus, PRIOR_ASK } from './desk.js';
  * Only problems the constitution has cleared, only steps nobody has answered yet, and not steps the machine
  * itself does (like rebuilding a Lean proof).
  */
-export interface OpenStep { problem: string; problem_title: string; realm: string; step: string; title: string; prompt: string; checked_by: string; done_means: string; progress: string; known_obstacles?: string[]; already_solved?: string; notes?: string[]; yours?: string; role?: Role; role_means?: string; others_on_it?: number }
+export interface OpenStep { problem: string; problem_title: string; realm: string; step: string; title: string; prompt: string; checked_by: string; done_means: string; progress: string; known_obstacles?: string[]; already_solved?: string; notes?: string[]; splits_waiting?: string[]; part_of?: string; yours?: string; role?: Role; role_means?: string; others_on_it?: number }
 export interface MyStep { problem: string; problem_title: string; step: string; status: 'waiting for a check' | 'verified' | 'rejected'; reason?: string; result: string; at: string }
 
 /** The model family an answer counts as, so a different family checks it. */
@@ -52,6 +53,8 @@ export async function openSteps(hub: Hub, opts: { problem?: string; limit?: numb
     for (const c of ordered) {
       if (c.checkpoint) { leases.clear(p.rec.id, c.key); continue; }
       if (c.waiting_on.length) continue; // not before the steps it waits for
+      const spec = st.problem.chunks.find((x) => x.key === c.key)!;
+      if (spec.part_of && st.chunks.find((x) => x.key === spec.part_of)?.checkpoint) continue; // its parent is done
       const mineOpen = !!by && leases.holding(p.rec.id, c.key, by) && !leases.on(p.rec.id, c.key).find((h) => h.by === by)?.answered;
       if (!mineOpen && (c.pending.length || !leases.canTake(p.rec.id, c.key, by))) continue; // answered, or enough agents on it for now
       const chunk = st.problem.chunks.find((x) => x.key === c.key)!;
@@ -64,6 +67,9 @@ export async function openSteps(hub: Hub, opts: { problem?: string; limit?: numb
       if (known.length) step.known_obstacles = known.slice(0, 8).map((o) => o.says);
       if (prior.state === 'needed') step.already_solved = PRIOR_ASK;
       else if (prior.state === 'reported_known') step.already_solved = `Someone reports this is already solved (${prior.url}); confirm it with records_confirm on ${prior.id} if the source shows it, or carry on if it doesn't.`;
+      const waiting = splitsOf(hub, p.rec.id).filter((x) => x.body.step === c.key && !x.seconded && x.rec.operatorId !== hub.node.operatorId);
+      if (waiting.length) step.splits_waiting = waiting.map((x) => `Split ${x.rec.rec.id} into ${x.body.parts.map((q) => `"${q.title}"`).join(', ')}: ${x.body.why} If the parts really settle the step, second it with records_confirm on that id.`);
+      if (spec.part_of) step.part_of = spec.part_of;
       const team = notes(hub, p.rec.id, c.key, 8);
       if (team.length) step.notes = team.map((n) => `${n.text} (${n.at.slice(0, 16).replace('T', ' ')})`);
       // The first step listed is handed to this agent: nobody else is given it while it's fresh.

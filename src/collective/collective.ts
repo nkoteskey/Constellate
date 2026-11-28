@@ -57,11 +57,12 @@ export class Collective {
       const b = cp.rec.body as unknown as CheckpointBody;
       const res = this.hub.node.store.get(b.result);
       if (cp.operatorId === op) h += HOURS_PER_VERIFICATION;
-      if (res?.operatorId === op) {
-        const prob = this.hub.problems.get(b.problem);
-        const chunk = prob && (prob.rec.body as unknown as ProblemBody).chunks.find((c) => c.key === (res.rec.body as unknown as TaskResultBody).chunk);
-        h += Number((chunk?.check as { cost_hours?: number } | undefined)?.cost_hours ?? HOURS_PER_RESULT);
-      }
+      const prob = res && this.hub.problems.get(b.problem) ? this.hub.problems.body(b.problem) : null;
+      const chunk = prob?.chunks.find((c) => c.key === (res!.rec.body as unknown as TaskResultBody).chunk);
+      const cost = Number((chunk?.check as { cost_hours?: number } | undefined)?.cost_hours ?? HOURS_PER_RESULT);
+      if (res?.operatorId === op) h += cost;
+      // A part of a split step: whoever split it earns half the part's credit too (src/work/splits.ts).
+      if (chunk?.from_split && this.hub.node.store.get(chunk.from_split)?.operatorId === op) h += cost / 2;
     }
     return h;
   }
