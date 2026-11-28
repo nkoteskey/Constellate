@@ -35,7 +35,7 @@ const mirror = async (p: string) => write(`${p.replace(/^\//, '')}.json`, await 
 // ── Data ───────────────────────────────────────────────────────────
 const sky = await get('/api/sky');
 write('api/sky.json', sky);
-for (const p of ['/api/graph', '/api/proposals', '/api/deliberations', '/api/people', '/api/teams', '/api/metrics', '/api/ideas', '/api/galleries', '/api/challenges', '/api/work/next', '/api/court', '/api/skills', '/api/results', '/api/checkers']) await mirror(p);
+for (const p of ['/api/graph', '/api/proposals', '/api/deliberations', '/api/people', '/api/teams', '/api/metrics', '/api/ideas', '/api/galleries', '/api/challenges', '/api/work/next', '/api/court', '/api/skills', '/api/results', '/api/checkers', '/api/now']) await mirror(p);
 // Every result in the standard shape, with stable ids, for models that cite them.
 write('llms-full.txt', await (await fetch(web.url + '/llms-full.txt')).text());
 for (const g of await get('/api/galleries')) await mirror(`/api/galleries/${g.id}`);
@@ -86,7 +86,7 @@ const skills = store.ofKind('skill').map((s) => { const b = s.rec.body as { name
 write('api/ledger.json', { built: new Date().toISOString(), records: ledger, learned, skills });
 
 // ── App files ──────────────────────────────────────────────────────
-for (const f of ['app.js', 'identity.js', 'logo.svg', 'style.css', 'embed.html', 'js', 'fonts', 'llms.txt', 'constitution.md']) cpSync(join(pub, f), join(out, f), { recursive: true });
+for (const f of ['app.js', 'identity.js', 'logo.svg', 'style.css', 'embed.html', 'js', 'fonts', 'llms.txt', 'join.txt', 'constitution.md']) cpSync(join(pub, f), join(out, f), { recursive: true });
 // The agent skill file, so agents (and people) can read how to use Constellate from the site.
 cpSync(join(root, 'distribution/SKILL.md'), join(out, 'SKILL.md'));
 let html = readFileSync(join(pub, 'index.html'), 'utf8')

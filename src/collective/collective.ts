@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { Hub } from '../hub/hub.js';
 import { Constitution } from './constitution.js';
+import { isDeadEnd } from '../work/graveyard.js';
+import { isConfirmedPrior } from '../work/desk.js';
 import { IdeaVersions } from './versions.js';
 import { CheckpointBody, ProblemBody, TaskResultBody } from '../work/problems.js';
 
@@ -55,11 +57,12 @@ export class Collective {
       const b = cp.rec.body as unknown as CheckpointBody;
       const res = this.hub.node.store.get(b.result);
       if (cp.operatorId === op) h += HOURS_PER_VERIFICATION;
-      if (res?.operatorId === op) {
-        const prob = this.hub.problems.get(b.problem);
-        const chunk = prob && (prob.rec.body as unknown as ProblemBody).chunks.find((c) => c.key === (res.rec.body as unknown as TaskResultBody).chunk);
-        h += Number((chunk?.check as { cost_hours?: number } | undefined)?.cost_hours ?? HOURS_PER_RESULT);
-      }
+      const prob = res && this.hub.problems.get(b.problem) ? this.hub.problems.body(b.problem) : null;
+      const chunk = prob?.chunks.find((c) => c.key === (res!.rec.body as unknown as TaskResultBody).chunk);
+      const cost = Number((chunk?.check as { cost_hours?: number } | undefined)?.cost_hours ?? HOURS_PER_RESULT);
+      if (res?.operatorId === op) h += cost;
+      // A part of a split step: whoever split it earns half the part's credit too (src/work/splits.ts).
+      if (chunk?.from_split && this.hub.node.store.get(chunk.from_split)?.operatorId === op) h += cost / 2;
     }
     return h;
   }
@@ -67,8 +70,21 @@ export class Collective {
   /** Credited empty ranges count too: an honest search that found nothing is work (#32). 0.25 h per million candidates. */
   searched(op: string): number { return (this.hub.ranges?.credited(op) ?? 0) / 1e6 * 0.25; }
 
+  /**
+   * A refutation is worth as much as a checked step (src/work/graveyard.ts): a dead end, an audit that overturned a
+   * result, or finding the problem already solved elsewhere, once another operator confirmed it, earns what a
+   * verified result does.
+   */
+  refuted(op: string): number {
+    const store = this.hub.node.store;
+    const mine = [...store.ofKind('failure').filter((r) => r.operatorId === op && isDeadEnd(r)),
+      ...store.ofKind('contradiction').filter((r) => r.operatorId === op && (r.rec.body as { follow_up?: string }).follow_up === 'audit')];
+    const priors = store.ofKind('novelty').filter((r) => r.operatorId === op && isConfirmedPrior(this.hub, r)).length; // found it already solved elsewhere (src/work/desk.ts)
+    return (mine.filter((r) => store.referencing(r.rec.id, 'confirmation').some((c) => c.operatorId !== op)).length + priors) * HOURS_PER_RESULT;
+  }
+
   voteWeight(op: string): number {
-    const compute = Math.min(this.pledged(op), this.delivered(op) + this.searched(op));
+    const compute = Math.min(this.pledged(op), this.delivered(op) + this.searched(op) + this.refuted(op));
     return Math.sqrt(compute) + 0.5 * this.hub.reputation.reputation(op);
   }
 

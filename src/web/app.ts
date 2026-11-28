@@ -9,6 +9,11 @@ import { networkSavings, operatorSavings } from '../hub/savings.js';
 import { ActivityLog, Presence } from '../hub/activity.js';
 import { X0xError, directSendProblem } from '../x0x/client.js';
 import { agentName, Planner } from '../collective/planner.js';
+import { openSteps, submitStep, mySteps } from '../work/agent-step.js';
+import { graveyard, obstacles } from '../work/graveyard.js';
+import { note as deskNote, handBack, priorCheck, priorStatus, notes as deskNotes } from '../work/desk.js';
+import { FRONT_PAGE_TITLE } from '../seed/example-problems.js';
+import { nowView } from './now.js';
 import { Profiles, profileProblem, ProfileBody } from '../collab/profiles.js';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,6 +101,8 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     return { recent: refs.filter((r) => Date.parse(r.rec.created) > day).length, total: refs.length, agents: [...ops.values()].filter((v) => v === 'agent').length, humans: [...ops.values()].filter((v) => v === 'human').length, last: refs.map((r) => r.rec.created).sort().at(-1) ?? null };
   };
 
+  web.route('GET', /^\/api\/now$/, () => nowView(hub));
+  web.route('GET', /^\/api\/now$/, () => nowView(hub)); // the Now page (src/web/now.ts)
   web.route('GET', /^\/api\/sky$/, async () => {
     const problems = [];
     for (const p of hub.problems.list()) {
@@ -109,11 +116,14 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     // Three highlighted problems, most active first, one per realm so the sky invites rather than overwhelms.
     const featured: string[] = [];
     const realmsUsed = new Set<string>();
+    // The front-page problem first (src/seed/example-problems.ts): the oldest problem with its title and check.
+    const front = hub.problems.list().filter((p) => (p.rec.body as { title?: string; definition_of_done?: { verifier?: string } }).title === FRONT_PAGE_TITLE && (p.rec.body as { definition_of_done: { verifier: string } }).definition_of_done.verifier === 'matmul_scheme').sort((a, b) => a.rec.created.localeCompare(b.rec.created))[0];
+    if (front) { featured.push(front.rec.id); realmsUsed.add((front.rec.body as { realm: string }).realm); }
     const ranked = [...problems].filter((p) => p.hook).sort((a, b) => b.activity.recent - a.activity.recent || b.activity.total - a.activity.total);
     // Two problems plus one debate when there is one: rating an argument is the gentlest first contribution.
     const debate = ranked.find((p) => p.kind === 'deliberation');
     for (const p of ranked.filter((p) => p.kind !== 'deliberation')) {
-      if (featured.length < (debate ? 2 : 3) && !realmsUsed.has(p.realm)) { featured.push(p.id); realmsUsed.add(p.realm); }
+      if (featured.length < (debate ? 2 : 3) && !realmsUsed.has(p.realm) && !featured.includes(p.id)) { featured.push(p.id); realmsUsed.add(p.realm); }
     }
     if (debate) featured.push(debate.id);
     const all = hub.node.store.all().filter((s) => s.visibility === 'public');
@@ -232,7 +242,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     const from = prob.forked_from ? hub.node.store.get(prob.forked_from) : undefined;
     const framings = [...hub.collective.versions.framingsOf(new Set([m[1]])), ...hub.problems.list().filter((x) => (x.rec.body as { forked_from?: string }).forked_from === m[1]).map((x) => ({ id: x.rec.id, title: String((x.rec.body as { title: string }).title), by: x.rec.agent_id, at: x.rec.created, voters: hub.collective.supporters(x.rec.id).length, kind: 'problem' as const }))];
     const forkedFrom = from ? { id: from.rec.kind === 'proposal' ? hub.collective.versions.root(from.rec.id)?.rec.id ?? from.rec.id : from.rec.id, title: String((from.rec.body as { title?: string }).title ?? ''), kind: from.rec.kind === 'problem' ? 'problem' : 'idea' } : null;
-    return { ...s, steps, framings, forked_from: forkedFrom, results: await hub.results.forProblem(m[1]), source: (prob as { source?: unknown }).source ?? null, witness: !!hub.problems.verifiers.get(prob.definition_of_done.verifier)?.witness, realm_info: REALM_INFO[s.realm], recent, people: [...people.values()].sort((a, b) => b.contributions - a.contributions).slice(0, 30), votes, constitution };
+    return { ...s, steps, framings, forked_from: forkedFrom, results: await hub.results.forProblem(m[1]), source: (prob as { source?: unknown }).source ?? null, witness: !!hub.problems.verifiers.get(prob.definition_of_done.verifier)?.witness, realm_info: REALM_INFO[s.realm], obstacles: obstacles(hub, m[1]), prior: priorStatus(hub, m[1]), team_notes: deskNotes(hub, m[1], undefined, 20), graveyard: graveyard(hub, m[1]).slice(0, 40), recent, people: [...people.values()].sort((a, b) => b.contributions - a.contributions).slice(0, 30), votes, constitution };
   });
 
   web.route('GET', /^\/api\/proposals$/, () => hub.collective.queue(5));
@@ -428,6 +438,32 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
       return modelRuns().start(m[1], spec);
     });
     return tryIt(() => ({ ...hub.agentRuns.start(m[1]), via: 'claude_code' }));
+  });
+  // The work_step desk over plain HTTP, for agents without MCP (src/web/public/join.txt). Only on this computer:
+  // an answer is published under this computer's key.
+  const deskAgent = (v: unknown) => String(v ?? 'agent').replace(/[^\w .:-]/g, '').slice(0, 40) || 'agent';
+  web.route('GET', /^\/api\/steps\/open$/, async (req, _m, url) => {
+    if (!here(req)) return new HttpReply(403, { error: 'only on this computer' });
+    const agent = deskAgent(url.searchParams.get('agent'));
+    return { open: await openSteps(hub, { problem: url.searchParams.get('problem') ?? undefined, limit: 3, by: `here:${agentName(agent)}` }), yours: mySteps(hub) };
+  });
+  web.route('POST', /^\/api\/steps\/answer$/, async (req, _m, _u, body) => {
+    if (!here(req)) return new HttpReply(403, { error: 'only on this computer' });
+    const j = (await body().catch(() => ({}))) as { problem?: string; step?: string; answer?: string; model?: string; agent?: string };
+    const agent = deskAgent(j.agent);
+    return tryIt(() => submitStep(hub, { problem: String(j.problem ?? ''), step: String(j.step ?? ''), answer: String(j.answer ?? ''), model: j.model, client: agent, by: `here:${agentName(agent)}` }));
+  });
+  // The rest of the desk: still on it, notes, handing back, and "already solved?" (src/work/desk.ts).
+  web.route('POST', /^\/api\/steps\/(beat|note|release|prior)$/, async (req, m, _u, body) => {
+    if (!here(req)) return new HttpReply(403, { error: 'only on this computer' });
+    const j = (await body().catch(() => ({}))) as { problem?: string; step?: string; agent?: string; text?: string; reason?: string; tried?: string; verdict?: string; found?: string };
+    const by = `here:${agentName(deskAgent(j.agent))}`, problem = String(j.problem ?? ''), step = j.step ? String(j.step) : undefined;
+    return tryIt(async () => {
+      if (m[1] === 'beat') { if (!step) throw new Error('say which step'); return { still_yours: hub.stepLeases.beat(problem, step, by) }; }
+      if (m[1] === 'note') { if (step) hub.stepLeases.beat(problem, step, by); return { noted: await deskNote(hub, { problem, step, text: String(j.text ?? '') }) }; }
+      if (m[1] === 'release') { if (!step) throw new Error('say which step'); hub.stepLeases.release(problem, step, by); return { handed_back: await handBack(hub, { problem, step, reason: String(j.reason ?? ''), tried: j.tried }) }; }
+      return { recorded: await priorCheck(hub, { problem, step, verdict: String(j.verdict ?? ''), found: String(j.found ?? '') }) };
+    });
   });
   // What Claude Code may use when the app starts it (src/work/claude-tools.ts): web research on, running code off.
   // Rewards (docs/REWARDS.md): thank what worked, and agents' spending wallet. Only on this computer.

@@ -1,3 +1,4 @@
+import { splitChunks } from './splits.js';
 import { z } from 'zod';
 import { Hub } from '../hub/hub.js';
 import { StoredRecord } from '../store/records.js';
@@ -12,6 +13,9 @@ export const ChunkSpec = z.object({
   needs: z.object({ size: z.enum(['small', 'large', 'any']).default('any') }).default({ size: 'any' }),
   /** Steps that must be verified before this one opens (e.g. the lemma a proof uses). Empty: open from the start. */
   after: z.array(z.string().max(64)).max(20).default([]),
+  /** A part of another step, from a seconded split (src/work/splits.ts): never posted with a problem. */
+  part_of: z.string().max(64).optional(),
+  from_split: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
 export type ChunkSpec = z.infer<typeof ChunkSpec>;
 
@@ -56,6 +60,8 @@ export const ProblemBody = z.object({
   source: z.object({ url: z.string().url().max(500), says: z.string().max(600), read: z.string().max(20) }).optional(),
   /** Another problem or idea this one asks differently (src/collective/versions.ts): both pages link to each other. */
   forked_from: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  /** Known obstacles: approaches already known not to work, each with where that's shown (src/work/graveyard.ts). */
+  obstacles: z.array(z.object({ says: z.string().max(400), source: z.string().url().max(500).optional() })).max(12).optional(),
 });
 export type ProblemBody = z.infer<typeof ProblemBody>;
 
@@ -92,7 +98,13 @@ export class Problems {
 
   list() { return this.hub.node.store.ofKind('problem'); }
   get(id: string) { const s = this.hub.node.store.get(id); return s?.rec.kind === 'problem' ? s : undefined; }
-  body(id: string) { return this.get(id)!.rec.body as unknown as ProblemBody; }
+  /** The problem as posted, plus the parts of seconded splits, each group right after its parent step. */
+  body(id: string): ProblemBody {
+    const base = this.get(id)!.rec.body as unknown as ProblemBody;
+    const parts = splitChunks(this.hub, id, base);
+    if (!parts.length) return base;
+    return { ...base, chunks: base.chunks.flatMap((c) => [c, ...parts.filter((x) => x.part_of === c.key)]) };
+  }
 
   /** Re-run the machine check locally before believing any checkpoint (distrust by default). */
   async validCheckpoint(cp: StoredRecord, problem: ProblemBody): Promise<boolean> {
@@ -130,7 +142,9 @@ export class Problems {
     // A step opens once every step it waits for is verified.
     const verified = new Set(chunks.filter((c) => c.checkpoint).map((c) => c.key));
     for (const c of chunks) if (!c.checkpoint) c.waiting_on = (problem.chunks.find((x) => x.key === c.key)?.after ?? []).filter((a) => !verified.has(a));
-    return { problem, chunks, done: chunks.filter((c) => c.checkpoint).length, total: chunks.length };
+    // Parts of a split are steps to work, but the problem's progress counts the steps it was posted with.
+    const own = chunks.filter((c) => !problem.chunks.find((x) => x.key === c.key)?.part_of);
+    return { problem, chunks, done: own.filter((c) => c.checkpoint).length, total: own.length };
   }
 
   /** Small summary for tools and the problem viewer. */
