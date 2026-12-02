@@ -17,6 +17,9 @@ import { splitsOf } from './splits.js';
  * Only problems the constitution has cleared, only steps nobody has answered yet, and not steps the machine
  * itself does (like rebuilding a Lean proof).
  */
+/** Answers are signed records every computer keeps, so they stay small (docs/STORAGE.md). */
+export const MAX_ANSWER_CHARS = 20_000;
+
 export interface OpenStep { problem: string; problem_title: string; realm: string; step: string; title: string; prompt: string; checked_by: string; done_means: string; progress: string; known_obstacles?: string[]; already_solved?: string; notes?: string[]; splits_waiting?: string[]; part_of?: string; yours?: string; role?: Role; role_means?: string; others_on_it?: number }
 export interface MyStep { problem: string; problem_title: string; step: string; status: 'waiting for a check' | 'verified' | 'rejected'; reason?: string; result: string; at: string }
 
@@ -95,6 +98,8 @@ export async function openSteps(hub: Hub, opts: { problem?: string; limit?: numb
 export async function submitStep(hub: Hub, a: { problem: string; step: string; answer: string; model?: string; client?: string; by?: string }) {
   const cons = hub.collective.constitution;
   if (!hub.problems.get(a.problem)) throw new Error('unknown problem');
+  // Never cut an answer short: a clipped certificate fails its check for no reason anyone can see.
+  if (a.answer.trim().length > MAX_ANSWER_CHARS) throw new Error(`the answer is ${a.answer.trim().length.toLocaleString('en')} characters; at most ${MAX_ANSWER_CHARS.toLocaleString('en')} can be sent as a step's answer (larger certificates need storing by reference, docs/CHECKERS.md)`);
   if (cons.status(a.problem).state !== 'cleared') throw new Error('this problem isn’t cleared by the constitution check, so it isn’t open for work');
   const st = await hub.problems.state(a.problem);
   const c = st.chunks.find((x) => x.key === a.step);
@@ -112,7 +117,7 @@ export async function submitStep(hub: Hub, a: { problem: string; step: string; a
   if (!answer) throw new Error('the answer is empty');
   const family = agentFamily(a.model, a.client);
   const model = (a.model?.trim() || a.client || 'agent').slice(0, 80);
-  const body: TaskResultBody = { problem: a.problem, chunk: a.step, output: answer.slice(0, 20_000), model, family };
+  const body: TaskResultBody = { problem: a.problem, chunk: a.step, output: answer, model, family };
   const { record } = await hub.node.submit({ kind: 'task_result', context: { task: `${st.problem.title} / ${a.step}`, domain: [st.problem.realm], environment: model, agent: { client: clientName(a.client) === 'An agent' ? 'Agent' : clientName(a.client), ...(a.model?.trim() ? { model: a.model.trim().slice(0, 80) } : {}) } }, body: body as unknown as Record<string, unknown>, refs: [a.problem] }, { publish: true });
   if (by) hub.stepLeases.answered(a.problem, a.step, by);
   // Tell lent computers the step is taken (advisory, like theirs).

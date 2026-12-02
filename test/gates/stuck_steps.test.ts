@@ -81,5 +81,7 @@ describe('stuck steps get more help', () => {
     await expect(submitStep(hub, { problem, step: 'one', answer: '42', by: 'here:Cursor' })).resolves.toMatchObject({ result: expect.any(String) });
     await expect(submitStep(hub, { problem, step: 'one', answer: '42', by: 'here:Gemini CLI' })).rejects.toThrow(/already answered/);
     expect((await hub.problems.state(problem)).chunks.find((x) => x.key === 'one')!.pending).toHaveLength(2);
+    // An answer too long to send is refused with the reason, never cut short (a clipped certificate fails silently).
+    await expect(submitStep(hub, { problem, step: 'two', answer: '1'.repeat(20_001), by: 'here:Cursor' })).rejects.toThrow(/20,001 characters; at most 20,000/);
   });
 });

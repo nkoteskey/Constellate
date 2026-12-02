@@ -1,6 +1,7 @@
 import { answerText, whole } from './combinatorics.js';
 import { integers } from './witness.js';
 import { STRUCTURE_SECOND } from './second-structures.js';
+import { POLYHEDRON_SECOND } from './second-polyhedron.js';
 
 /**
  * Second checkers: for each kind of witness, a check written separately from the first one (src/work/witness.ts,
@@ -288,6 +289,6 @@ SECOND_CHECKERS.unsat_drat = async (spec, output) => {
   return why ? nope(why) : yes('the empty clause follows');
 };
 
-Object.assign(SECOND_CHECKERS, STRUCTURE_SECOND);
+Object.assign(SECOND_CHECKERS, STRUCTURE_SECOND, POLYHEDRON_SECOND);
 
 export const secondChecker = (name: string): Check | undefined => SECOND_CHECKERS[name];

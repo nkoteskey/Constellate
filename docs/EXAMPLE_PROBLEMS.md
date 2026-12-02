@@ -16,6 +16,7 @@ real records on the way to the summit. Only problems whose checker is **built in
 | Philosophy and ethics (helps every field) | Which values should AI follow when values conflict? | `argmap` |
 | Philosophy and ethics (most ambitious) | Could AI systems be moral patients? | `argmap` |
 | Philosophy and ethics (within reach) | One box or two? The predictor puzzle | `argmap` |
+| Art and creativity (helps every field) | Unfold a convex polyhedron into a net: six benchmark solids, round to needle-shaped | `polyhedron_net` |
 
 Matrix multiplication was the research's pick for both maths and technology; it stays in maths (and on the front
 page), and technology has codes and sorting networks instead.
@@ -32,9 +33,8 @@ page), and technology has codes and sorting networks instead.
 | Planet and energy (helps every field) | Universal atomic force fields (Matbench Discovery, F1 0.941) | https://matbench-discovery.materialsproject.org/ | pack: deterministic inference rerun |
 | Planet and energy (most ambitious) | Certify optimality of large AC power-flow cases (PGLib-OPF) | https://github.com/power-grid-lib/pglib-opf/blob/master/BASELINE.md | pack: feasibility plus a lower-bound certificate checker |
 | Planet and energy (within reach) | Certified optimal dispatch for every small PGLib-OPF case | same | the same |
-| Art and creativity (helps every field) | Can every convex polyhedron be unfolded into a net? | https://arxiv.org/abs/2607.09606 | built in, next: `polyhedron_net` |
-| Art and creativity (most ambitious) | A tile with Heesch number 7 or more | https://epoch.ai/frontiermath/open-problems/heesch-number | built in, next: `heesch_certificate` |
-| Art and creativity (within reach) | Heesch numbers of every 20-omino | https://arxiv.org/abs/2105.09438 | the same, plus the count of 20-ominoes read from its source |
+| Art and creativity (most ambitious) | A tile with Heesch number 7 or more | https://epoch.ai/frontiermath/open-problems/heesch-number | pack: ring patch (easy) plus proof the tile can't tile the plane (multi-megabyte proofs; docs/CHECKERS.md) |
+| Art and creativity (within reach) | Heesch numbers of every 20-omino | https://arxiv.org/abs/2105.09438 | the same pack, plus the count of 20-ominoes read from its source |
 
 Runners-up for the front page: BB(6) holdouts (bbchallenge.org; licence to confirm) and Erdős prize problems in
 Lean (needs the Lean pack). Both need a checker that isn't built in.

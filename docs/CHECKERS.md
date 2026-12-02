@@ -53,6 +53,18 @@ A proof only counts for the statement it was posted for:
 - **Known results are labelled known**: formalising a published theorem is credited and labelled "known result,
   formalised", never "solved".
 
+## What we learned building the art checkers
+
+- **Nets** (`polyhedron_net`): unfolding needs square roots, so the overlap test uses 192-bit interval arithmetic,
+  rounded outward, and accepts only what the ranges prove. Faces meeting at a point of the net are apart exactly,
+  by the angle sum at that vertex, so cube-like nets with edges in line pass. Every one of the cube's 384 cut
+  trees is accepted by both checkers.
+- **Heesch numbers**: the ring patch is easy to check exactly. The other half, proof that the tile can't tile the
+  plane, is the heavy part: even for a 7-cell tile the proof that it can't cover a 7×7 square is about 6 MB as a
+  DRAT proof, and an exhaustive search runs past 50 million steps. So it needs a pack: large certificates stored
+  by reference (on Autonomi, by hash) and a fast, verified DRAT checker. Answers sent as a step are capped at
+  20,000 characters; longer ones are refused with that reason, never cut short.
+
 ## Adding one
 
 1. Write it to the rule above, with its controls, and a second checker where one is possible.
@@ -68,7 +80,8 @@ A proof only counts for the statement it was posted for:
 | `linear_code` | built in | best-known error-correcting codes |
 | `sorting_network` | built in | fewest comparators that sort n inputs (n ≤ 22) |
 | `argmap` | built in (structure only; merit is judged by people) | argument maps for open questions |
-| `polyhedron_net`, `heesch_certificate` | built in, next | unfolding polyhedra; Heesch numbers |
+| `polyhedron_net` | built in | unfolding convex polyhedra into nets |
+| Heesch numbers (a ring patch, plus proof the tile can't tile the plane) | pack | Heesch records; the 20-omino enumeration |
 | Lean proof against a pinned library (Mathlib, formal-conjectures) | pack | Erdős problems; prime number theorem steps |
 | ML reruns (ligand poses, cell response, ADMET, force fields) | pack | life sciences; materials |
 | Power-grid optimality bounds | pack | grid dispatch certificates |

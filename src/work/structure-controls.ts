@@ -44,7 +44,26 @@ const goodMap = map([
   { id: 'r1', parent: 'o1', type: 'reply', claim: 'Here the contents are fixed before the act, so they do not depend on it.', cites: cite },
 ]);
 
+// A unit cube, faces anticlockwise from outside; and a flat 10-vertex hull (src/work/polyhedra.ts, seed 2, z × 0.08).
+export const CUBE = { vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], faces: [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [0, 4, 7, 3], [1, 2, 6, 5]] };
+const FLAT10 = { vertices: [[-401, 787, 37], [-878, -213, -34], [-450, -484, 60], [-624, 781, 0], [623, 543, 45], [246, 783, 46], [503, -851, -12], [624, 764, 13], [-628, 698, 28], [322, 81, 75]], faces: [[0, 8, 2], [0, 2, 9], [0, 5, 3], [0, 3, 8], [0, 9, 5], [1, 6, 2], [1, 2, 8], [1, 3, 7], [1, 8, 3], [1, 7, 6], [2, 6, 9], [3, 5, 7], [4, 7, 5], [4, 5, 9], [4, 6, 7], [4, 9, 6]] };
+const cubeCross = '(0,4) (3,7) (2,6) (1,5) (4,7) (5,6) (7,6)';
+
 export const STRUCTURE_CONTROLS: Record<string, Controls> = {
+  polyhedron_net: {
+    good: [
+      { check: CUBE, answer: cubeCross, why: 'the cross net of a cube' },
+      { check: CUBE, answer: '(0,1) (1,2) (2,3) (4,5) (5,6) (6,7) (0,4)', why: 'another cube net' },
+      { check: FLAT10, answer: '(0,9) (8,2) (2,6) (9,6) (5,4) (3,7) (1,6) (7,6) (4,6)', why: 'a net of a flat 10-vertex hull' },
+    ],
+    planted: [
+      { check: FLAT10, answer: '(0,5) (8,0) (2,6) (9,4) (5,7) (3,7) (1,6) (7,6) (4,6)', why: 'its faces overlap when unfolded' },
+      { check: CUBE, answer: '(0,1) (1,2) (2,3) (3,0) (4,5) (5,6) (6,7)', why: 'the cuts contain a cycle' },
+      { check: CUBE, answer: '(0,4) (3,7) (2,6) (1,5) (4,7) (5,6)', why: 'one cut too few' },
+      { check: CUBE, answer: '(0,6) (3,7) (2,6) (1,5) (4,7) (5,6) (7,6)', why: 'a diagonal that isn’t an edge' },
+      { check: { ...CUBE, faces: [[0, 1, 2, 3], ...CUBE.faces.slice(1)] }, answer: cubeCross, why: 'a face listed the wrong way round' },
+    ],
+  },
   matmul_scheme: {
     good: [
       { check: { ...sq(2), rank_below: 8, ring: 'Z' }, answer: JSON.stringify(seven), why: '2×2 with 7 products' },
