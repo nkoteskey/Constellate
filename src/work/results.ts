@@ -49,6 +49,8 @@ export interface ResultCard {
   record: string; checkpoint: string | null; problem: string; problem_title: string; step: string; step_title: string;
   at: string;
   claim: string;
+  /** What the answer's author says they tried on the way, dead branches included. */
+  tried?: string;
   before: string;
   evidence: { label: Evidence; text: string; checkers: string[]; computers: number; detail: string };
   novelty: { label: Novelty; text: string; says?: string; by: number };
@@ -205,6 +207,7 @@ export class Results {
       id, record: res.rec.id, checkpoint: cp?.rec.id ?? null, problem: p.rec.id, problem_title: problem.title, step: chunkKey, step_title: chunk.title,
       at: (cp ?? res).rec.created,
       claim: `${chunk.title}: ${first.detail}.`,
+      ...(rb.tried ? { tried: rb.tried } : {}),
       before,
       evidence: { label, text: evidenceText, checkers, computers: checkedElsewhere.size, detail: first.detail },
       novelty,

@@ -88,6 +88,11 @@ Before a check is trusted on an open problem:
 - **Equal compute:** a claim that AI or a new method helped needs a plain-search baseline run at equal compute, with
   both numbers reported.
 - **Numbers are cited:** a quoted bound or table entry links its source and the date it was read.
+- **Measure the baseline yourself:** where a problem improves on published work (a trained model, a benchmark
+  score, a solver's result), the baseline is the authors' released artifact, evaluated with the same metric, protocol
+  and environment as the new answer, not the number quoted in their paper.
+- **Say what you tried:** an answer can carry what was tried on the way, dead branches included (`work_step` with
+  `tried`). It is kept with the result, so the next person sees the route, not just the destination.
 
 ## Where this came from
 

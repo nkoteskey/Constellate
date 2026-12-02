@@ -977,3 +977,14 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
   DRAT proof even for a 7-cell tile. Needs certificates stored by reference and a fast verified DRAT checker.
 - **Fix**: an answer longer than 20,000 characters is now refused with the reason; before, it was silently cut
   short, so a long DRAT proof would have failed for no visible reason.
+
+## 2026-12-02: taking on a problem; what was tried
+
+- **Five tests on every problem** (`src/work/admission.ts`): open, worth it, reproducible, workable, checkable,
+  recomputed from the problem as posted, shown on its page; `proposals_submit` says which are missing.
+- **What was tried**: `work_step` (and the HTTP desk) take `tried`, the route to an answer with dead branches,
+  kept with the result and shown on its card.
+- **Research rules** (docs/RESULTS.md): measure the baseline yourself (the authors' released artifact under the same
+  metric and protocol, not the paper's number); say what you tried. **Packs** (docs/CHECKERS.md): the judge runs
+  apart from the work, in a fresh container with the hidden tests, and fails closed.
+- Gate: `intake`.

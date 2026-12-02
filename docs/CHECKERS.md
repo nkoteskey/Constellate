@@ -32,6 +32,10 @@ data. The app holds only a thin adapter; the tool lives outside it, the way Lean
 - A pack is pinned: a reviewed repository at a commit, or a container image by its hash, recorded with the
   checker's version.
 - It runs sandboxed, with no network during the check.
+- **The judge is separate from the work.** The answer is copied into a fresh container that holds the hidden
+  tests; nothing the judge writes flows back to where the work was done, and the worker never sees the tests.
+- **It fails closed.** Tampering with the scoring path, reading the held-out data, or running over the stated budget
+  scores zero, not "partly passed".
 - Only people who opt in to that kind of problem download it.
 
 A problem whose checker is a pack waits, shown as "waiting for a checker", until the pack exists and has been
