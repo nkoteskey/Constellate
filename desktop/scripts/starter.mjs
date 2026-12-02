@@ -48,6 +48,9 @@ const openProblems = await openProblemsMod.seedOpenProblems(hub);
 const { EXAMPLE_PROBLEMS } = await load('seed/example-problems.js');
 const wantProblems = openProblemsMod.OPEN_PROBLEMS.length + EXAMPLE_PROBLEMS.length;
 if (openProblems.length !== wantProblems) throw new Error(`open problems: ${openProblems.length} of ${wantProblems} accepted`);
+// Gotchas for building on Autonomi, from its public docs and source, each fix linked to its failure (src/seed/autonomi.ts).
+const autonomi = await (await load('seed/autonomi.js')).seedAutonomiLessons(hub);
+if (autonomi.skipped.length) throw new Error(`Autonomi lessons skipped: ${autonomi.skipped.join('; ')}`);
 // One signature over the whole library (a batch root), so the bundle needn't carry 1,158 of them (docs/STORAGE.md).
 const { merkle, signRecord } = await load('core/record.js');
 const ids = hub.node.store.all().map((s) => s.rec.id);
@@ -56,4 +59,4 @@ const root = await signRecord({ kind: 'batch_root', context: { task: 'batch', do
 const bytes = exportSnapshot(hub.node.store, [{ root, ids }]);
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, bytes);
-console.log(`starter library: ${report.failures} failures, ${report.answers} fixes, ${research.failures + research.answers} research lessons from ${research.papers} papers, ${skills.added} public skills, ${x0xSkills.length} x0x skills with tests, ${tldr.added} tldr-pages commands, ${sleep.summarised} summaries, 1 featured problem and debate, ${openProblems.length} open problems (${hub.node.store.all().length} signed records, ${(bytes.length / 1e6).toFixed(1)} MB) → ${out}`);
+console.log(`starter library: ${report.failures} failures, ${report.answers} fixes, ${research.failures + research.answers} research lessons from ${research.papers} papers, ${skills.added} public skills, ${x0xSkills.length} x0x skills with tests, ${tldr.added} tldr-pages commands, ${sleep.summarised} summaries, 1 featured problem and debate, ${openProblems.length} open problems, ${autonomi.answers} Autonomi fixes (${hub.node.store.all().length} signed records, ${(bytes.length / 1e6).toFixed(1)} MB) → ${out}`);

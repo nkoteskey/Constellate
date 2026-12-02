@@ -988,3 +988,11 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
   metric and protocol, not the paper's number); say what you tried. **Packs** (docs/CHECKERS.md): the judge runs
   apart from the work, in a fresh container with the hidden tests, and fails closed.
 - Gate: `intake`.
+
+## 2026-12-02: the Build Jam
+
+- docs/BUILD_JAM.md: the jam (dates, the ask, ways in), the entry (one memory for everyone building on Autonomi),
+  how Constellate helps other projects, and ways to take part and give back.
+- **Autonomi gotchas** (`src/seed/autonomi.ts`): ten failures with linked fixes, each quoting its public source;
+  permanent, in the starter library. Gate: `build_jam`.
+- **The jam page** (`#/jam`, temporary): shows 3–11 December, then hides itself; the fixes stay.

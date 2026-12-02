@@ -230,13 +230,15 @@ async function route() {
       else if (q) { $('#seek-q').value = q; await search(q); }
       return;
     }
-    const views = { now: async () => (await import('./js/now.js')).nowPage(page), topic: topicPage, treasury: async () => (await import('./js/wallet.js')).treasuryPage(page), announce: async () => (await import('./js/announce.js')).announcePage(page), g: galleryPage, p: problemPage, d: debatePage, list: listPage, proposals: proposalsPage, deliberations: debatesPage, skills: skillsPage, people: peoplePage, me: mePage, connect: connectPage, constitution: constitutionPage, compute: async () => (await import('./js/compute.js')).computePage(page) };
+    const views = { jam: async () => (await import('./js/jam.js')).jamPage(page), now: async () => (await import('./js/now.js')).nowPage(page), topic: topicPage, treasury: async () => (await import('./js/wallet.js')).treasuryPage(page), announce: async () => (await import('./js/announce.js')).announcePage(page), g: galleryPage, p: problemPage, d: debatePage, list: listPage, proposals: proposalsPage, deliberations: debatesPage, skills: skillsPage, people: peoplePage, me: mePage, connect: connectPage, constitution: constitutionPage, compute: async () => (await import('./js/compute.js')).computePage(page) };
     const arriving = location.hash !== lastFocused; lastFocused = location.hash;
     await (views[view] ?? (() => page('<p class="muted">Not found.</p>')))(id);
     if (arriving) $('#page').focus?.({ preventScroll: true }); // for screen readers on arrival; never moves the page
   } catch (e) { page(`<div class="page narrow"><p class="muted">${esc(e.message)}</p><a class="back" href="#/">Back to the sky</a></div>`); }
 }
 addEventListener('hashchange', route);
+// The Build Jam link shows only while the jam runs (src/web/jam.ts).
+void api('/api/jam').then((j) => { const a = $('#jam-link'); if (a) a.hidden = !j?.active; }).catch(() => {});
 if (!STATIC) void import('./js/inbox.js').then((m) => m.watchInbox());
 // A new route starts at the top. Re-drawing the same route (after a vote, follow, rating, reply…) keeps the
 // reader where they were, even when a page draws twice (a placeholder, then the content).

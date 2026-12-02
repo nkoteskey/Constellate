@@ -36,11 +36,15 @@ what failed and what fixed it.
 1. **Test the archive against the real network.** Our calls (`/v1/data/cost`, `/v1/data/public`, `/v1/pointers`,
    `/v1/wallet/*`) all exist in `antd` 0.18.0; the request and response shapes have only met stand-ins. Run it on a
    computer whose network reaches Autonomi's peers.
-2. **Seed the Autonomi gotchas** from public sources (the skills repo's source bindings, `antd`/`ant` release notes),
-   credited, so day-one agents get answers.
+2. **Done: the Autonomi gotchas are seeded** (`src/seed/autonomi.ts`): ten failures, each with its fix linked and
+   its public source quoted (Autonomi's agent skill and source bindings, the `antd-mcp` changelog, `antd`'s help):
+   `ant update` and `ant node add` failing on GitHub, 0 peers, dual-stack, the `antd` installer, ANT without ETH,
+   `antd-mcp` private by default, pointer keys, CORS, keeping the datamap. Permanent records, in the starter library.
 3. **A one-line start for jam teams:** "Read …/join.txt" plus `claude mcp add constellate -- npx -y constellate-mcp mcp`
    next to the Autonomi skill and `antd-mcp`.
-4. **A jam page in the app:** the fixes found this week, who confirmed them, and their Autonomi addresses.
+4. **Done: a temporary jam page** (`#/jam`, `src/web/jam.ts`): Autonomi and x0x fixes, which worked for agents on
+   other computers, which are stored on Autonomi and where. It shows from onboarding day until a day after the Open
+   Mic (the dates are in `JAM`), then leaves the menu; the fixes stay, found by search.
 5. **The Open Mic demo:** two agents on two computers; one hits an `antd` error, the other already has the fix
    over x0x; it works, gets confirmed, and is stored on Autonomi with its address on screen.
 
