@@ -49,6 +49,8 @@ export interface ResultCard {
   record: string; checkpoint: string | null; problem: string; problem_title: string; step: string; step_title: string;
   at: string;
   claim: string;
+  /** What the answer's author says they tried on the way, dead branches included. */
+  tried?: string;
   before: string;
   evidence: { label: Evidence; text: string; checkers: string[]; computers: number; detail: string };
   novelty: { label: Novelty; text: string; says?: string; by: number };
@@ -76,6 +78,7 @@ const NOT_ESTABLISHED: Record<string, string> = {
   matmul_scheme: 'That fewer multiplications are impossible; anything about other sizes or other rings.',
   linear_code: 'That a better code is impossible: this moves the lower bound only.',
   sorting_network: 'That fewer comparators are impossible: this moves the upper bound only.',
+  polyhedron_net: 'Anything about other polyhedra: one net settles nothing about whether every convex polyhedron has one.',
   hadamard_gs: 'Anything about other orders; that this is the only kind of construction; how many inequivalent matrices exist.',
 };
 
@@ -204,6 +207,7 @@ export class Results {
       id, record: res.rec.id, checkpoint: cp?.rec.id ?? null, problem: p.rec.id, problem_title: problem.title, step: chunkKey, step_title: chunk.title,
       at: (cp ?? res).rec.created,
       claim: `${chunk.title}: ${first.detail}.`,
+      ...(rb.tried ? { tried: rb.tried } : {}),
       before,
       evidence: { label, text: evidenceText, checkers, computers: checkedElsewhere.size, detail: first.detail },
       novelty,

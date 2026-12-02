@@ -158,3 +158,10 @@ split passes the constitution check, and it opens only when someone on another c
 (`records_confirm`). Parts are worked right after their parent and checked like any step, but don't count in the
 problem's progress; the splitter earns half of each verified part's credit. When the parent is verified its
 parts close.
+
+## Taking on a problem
+
+Every problem shows five tests (`src/work/admission.ts`), recomputed by anyone from the problem as posted:
+**open** (a public source quoted and dated), **worth it** (it says why it matters, and the source shows it's open),
+**reproducible** (its checker version pinned), **workable** (steps that can be taken now) and **checkable** (a
+checker this computer can run). Proposing a problem (`proposals_submit`) says which are missing.

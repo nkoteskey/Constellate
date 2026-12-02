@@ -34,7 +34,7 @@ describe('example problems', () => {
         expect(r.detail, `${p.title} / ${c.key}: the check itself should be accepted`).not.toMatch(/the check needs|the check's|is one of|q must be|needs "poly"|not irreducible/);
       }
     }
-    expect(new Set(EXAMPLE_PROBLEMS.map((p) => p.realm))).toEqual(new Set(['maths_physics', 'tech_infrastructure', 'philosophy_ethics']));
+    expect(new Set(EXAMPLE_PROBLEMS.map((p) => p.realm))).toEqual(new Set(['maths_physics', 'tech_infrastructure', 'philosophy_ethics', 'art_creativity']));
   });
 
   it('a known scheme passes the front page’s check format, and a record would be new', async () => {

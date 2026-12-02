@@ -230,13 +230,15 @@ async function route() {
       else if (q) { $('#seek-q').value = q; await search(q); }
       return;
     }
-    const views = { now: async () => (await import('./js/now.js')).nowPage(page), topic: topicPage, treasury: async () => (await import('./js/wallet.js')).treasuryPage(page), announce: async () => (await import('./js/announce.js')).announcePage(page), g: galleryPage, p: problemPage, d: debatePage, list: listPage, proposals: proposalsPage, deliberations: debatesPage, skills: skillsPage, people: peoplePage, me: mePage, connect: connectPage, constitution: constitutionPage, compute: async () => (await import('./js/compute.js')).computePage(page) };
+    const views = { jam: async () => (await import('./js/jam.js')).jamPage(page), now: async () => (await import('./js/now.js')).nowPage(page), topic: topicPage, treasury: async () => (await import('./js/wallet.js')).treasuryPage(page), announce: async () => (await import('./js/announce.js')).announcePage(page), g: galleryPage, p: problemPage, d: debatePage, list: listPage, proposals: proposalsPage, deliberations: debatesPage, skills: skillsPage, people: peoplePage, me: mePage, connect: connectPage, constitution: constitutionPage, compute: async () => (await import('./js/compute.js')).computePage(page) };
     const arriving = location.hash !== lastFocused; lastFocused = location.hash;
     await (views[view] ?? (() => page('<p class="muted">Not found.</p>')))(id);
     if (arriving) $('#page').focus?.({ preventScroll: true }); // for screen readers on arrival; never moves the page
   } catch (e) { page(`<div class="page narrow"><p class="muted">${esc(e.message)}</p><a class="back" href="#/">Back to the sky</a></div>`); }
 }
 addEventListener('hashchange', route);
+// The Build Jam link shows only while the jam runs (src/web/jam.ts).
+void api('/api/jam').then((j) => { const a = $('#jam-link'); if (a) a.hidden = !j?.active; }).catch(() => {});
 if (!STATIC) void import('./js/inbox.js').then((m) => m.watchInbox());
 // A new route starts at the top. Re-drawing the same route (after a vote, follow, rating, reply…) keeps the
 // reader where they were, even when a page draws twice (a placeholder, then the content).
@@ -575,6 +577,11 @@ function plain(rec, r) {
  */
 const EVIDENCE_TONE = { independently_checked: 'ok', one_engine: '', internal: 'warn', disagreement: 'stop' };
 const EVIDENCE_TEXT = { independently_checked: 'Independently checked', one_engine: 'One engine', internal: 'Internal', disagreement: 'Checkers disagree' };
+/** Five tests for taking on a problem (src/work/admission.ts). */
+function admissionCard(p) {
+  if (!p.admission?.length) return '';
+  return `<div class="card" id="admission"><div class="eyebrow">Taking it on</div><ul style="list-style:none;padding:0;margin:8px 0 0;font-size:13.5px;display:grid;gap:4px">${p.admission.map((g) => `<li><span class="chip sm${g.ok ? ' ok' : ' warn'}"><span class="dot"></span>${esc(g.label)}</span> <span class="faint">${esc(g.why)}</span></li>`).join('')}</ul></div>`;
+}
 /** Already solved elsewhere? (src/work/desk.ts): checked before anyone works the problem. */
 function priorCard(p) {
   const x = p.prior;
@@ -608,6 +615,7 @@ function resultsCard(results) {
     <summary><span class="faint num" style="font-size:12px">${esc(c.id)}</span> ${esc(c.step_title)}<div class="row" style="gap:6px;margin-top:6px"><span class="chip sm ${EVIDENCE_TONE[c.evidence.label]}" title="Who checked it"><span class="dot"></span>${EVIDENCE_TEXT[c.evidence.label]}</span><span class="chip sm" title="Whether it is new"><span class="dot"></span>${esc(c.novelty.label === 'candidate' ? 'Candidate' : c.novelty.text)}</span></div></summary>
     <dl class="result-dl">
       <dt class="faint">Claim</dt><dd>${esc(c.claim)}</dd>
+      ${c.tried ? `<dt class="faint">What was tried</dt><dd>${esc(c.tried)}</dd>` : ''}
       <dt class="faint">Before this work</dt><dd>${esc(c.before)}</dd>
       <dt class="faint">Evidence</dt><dd>${esc(c.evidence.text)} <span class="faint">(${esc(c.evidence.checkers.join(', '))})</span></dd>
       <dt class="faint">Novelty</dt><dd>${esc(c.novelty.text)}${c.novelty.says ? ` <span class="faint">${esc(c.novelty.says)}</span>` : ''}</dd>
@@ -685,6 +693,7 @@ async function problemPage(id) {
           ${help.map((h) => `<div class="call"><div>${esc(h.question)}${h.bounty ? ` <a class="chip ok sm" href="#/list" title="A bounty: money set aside for the answer"><span class="dot"></span>$${(h.bounty / 1e6).toFixed(h.bounty % 1e6 ? 2 : 0)}</a>` : ''}</div><div class="spread" style="margin-top:6px"><span class="faint" style="font-size:12px">${h.answers ? `${h.answers} answer${h.answers === 1 ? '' : 's'}${h.answered_by_people ? `, ${h.answered_by_people} from people` : ''}` : 'No answer yet'} · ${ago(h.at)}</span><button class="btn ghost sm" data-answer="${h.id}">Answer</button></div></div>`).join('')}
           ${p.open_calls?.length ? `<p class="muted" style="font-size:13px;margin:10px 0 0">${p.open_calls.length} step${p.open_calls.length === 1 ? '' : 's'} still open: ${p.witness ? `an answer is a witness any computer checks in milliseconds. Have your agent search for one (work_step), or <a href="#/compute">lend your computer</a> to check what others submit.` : `${p.open_calls.filter((c) => c.waiting_for.startsWith('verification')).length} waiting for a different model family to check${((n) => (n ? `, ${n} waiting for earlier steps` : ''))(p.open_calls.filter((c) => c.after?.length).length)}. <a href="#/compute">Lend your computer</a> to help.`}</p>` : ''}</div>` : ''}
         ${p.results?.length ? resultsCard(p.results) : ''}
+        ${admissionCard(p)}
         ${priorCard(p)}
         ${obstaclesCard(p)}
         ${graveyardCard(p)}

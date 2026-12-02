@@ -1,4 +1,5 @@
 import type { OpenProblem } from './open-problems.js';
+import { POLYHEDRA } from './polyhedra-data.js';
 
 /**
  * Example problems, three per realm where a built-in checker exists (docs/CHECKERS.md): one that helps every field,
@@ -149,5 +150,23 @@ export const EXAMPLE_PROBLEMS: OpenProblem[] = [
     source: { url: 'https://plato.stanford.edu/entries/decision-causal/', says: 'A way of reconciling the two sides of the debate about …', read: READ },
     obstacles: [{ says: 'Most sources name the puzzle after a person; refer to it by description or by the work’s title, never a personal name, or the map is refused.' }],
     chunks: mapSteps(BOXES_Q, [{ key: 'variants', title: 'Variants that put each argument under pressure', prompt: `Add to the map of "${BOXES_Q}" variant scenarios (a fallible predictor, a transparent box, repeated play) as objections, each saying which argument it presses and citing where it was published. Keep every earlier node. ${ARGMAP_FORMAT}`, check: { question: BOXES_Q, need: { position: 2, pro: 2, con: 2, objection: 6, reply: 4 }, depth: 2 } }]).map((c) => (c.key === 'positions' ? { ...c, prompt: c.prompt.replace('Five to twelve positions', 'The positions (one box, both boxes, and any others defended in print)'), check: { question: BOXES_Q, need: { position: 2, pro: 2, con: 2 } } } : c.key === 'objections' || c.key === 'cruxes' ? { ...c, check: { ...c.check, need: { ...(c.check.need as Record<string, number>), position: 2, pro: 2, con: 2 } } } : c)),
+  },
+  // ── Art and creativity: helps every field ──
+  {
+    title: 'Unfold a convex polyhedron into a net', realm: 'art_creativity',
+    hook: 'Can every convex solid be cut along its edges and laid flat in one piece? Asked since 1525, still open.',
+    goal: 'Cut a convex polyhedron along some of its edges so that it unfolds flat into one piece without overlapping: a net. The question of whether every convex polyhedron has one goes back to a 1525 artists’ manual, and it is still open. Nets are how sheet metal, packaging, papercraft and folding structures are made. These six benchmark solids (round, flat, thin, needle-shaped) are a starting point: common heuristics find nets for most of them, so each net is a warm-up and a checked data point, not a discovery. The research frontier is a solid where every known method fails.',
+    verifier: 'polyhedron_net',
+    done: 'A step is done when a set of cut edges is found whose unfolding another computer certifies has no overlapping faces (two separately written checkers, exact where faces meet at a point, interval arithmetic elsewhere)',
+    source: { url: 'https://arxiv.org/abs/2607.09606', says: 'whether every convex polyhedron has an edge unfolding … has remained unsolved', read: READ },
+    obstacles: [
+      { says: 'The steepest-edge cut (cut, from each vertex, the edge climbing most steeply in one direction) finds nets often but not always; try many directions.' },
+      { says: 'Nets where two faces that share no vertex touch exactly are refused by the checker (it can\'t certify a gap of zero); nudge to another cut.' },
+    ],
+    chunks: POLYHEDRA.map((b) => ({
+      key: b.key, title: `${b.title} (${b.faces.length} faces)`,
+      prompt: `Find edges to cut so this convex polyhedron unfolds flat into one piece without overlapping. It has ${b.vertices.length} vertices (whole-number coordinates) and ${b.faces.length} triangular faces, listed anticlockwise from outside; both are in the step's data. The cut edges must form a spanning tree of the vertices: exactly ${b.vertices.length - 1} edges, no cycle. Give them as pairs of vertex numbers, e.g. "(0,1) (1,2)". A known heuristic: pick a direction and, from every vertex but the highest, cut the edge that climbs most steeply; check for overlaps; try another direction if it fails. Vertices: ${JSON.stringify(b.vertices)}. Faces: ${JSON.stringify(b.faces)}.`,
+      check: { vertices: b.vertices, faces: b.faces },
+    })),
   },
 ];

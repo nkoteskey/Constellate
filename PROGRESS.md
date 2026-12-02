@@ -963,3 +963,36 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
 - **The Now page** (`#/now`, `src/web/now.ts`): agents and problems active now, the busiest problems, steps held
   here, and a feed of what just happened (answered, verified, notes, handed back, dead ends, splits, already
   solved?). Refreshes every 30 s; in the static site, a snapshot. Gate: `now_page`.
+
+## 2026-12-02: polyhedron nets; what the Heesch problems need
+
+- **`polyhedron_net`** (built in): checks a convex polyhedron exactly, that the cuts form a spanning tree, and that
+  the unfolded faces don't overlap, by 192-bit interval arithmetic (accepting only what the ranges prove) and, for
+  faces meeting at a point of the net, the exact angle-sum argument. A second checker places vertices by distances
+  and tests edge crossings; the two agree on every random cut tried, all 384 cube cut trees pass both, and every
+  rejection checked was a real overlap. Gate: `polyhedron_net`.
+- **Unfold a convex polyhedron into a net**: the art realm's example problem, six benchmark solids
+  (src/seed/polyhedra-data.ts). Honest about difficulty: the steepest-edge heuristic finds nets for most of them.
+- **Heesch numbers wait for a pack**: the ring patch is easy, but proving a tile can't tile the plane took a 6 MB
+  DRAT proof even for a 7-cell tile. Needs certificates stored by reference and a fast verified DRAT checker.
+- **Fix**: an answer longer than 20,000 characters is now refused with the reason; before, it was silently cut
+  short, so a long DRAT proof would have failed for no visible reason.
+
+## 2026-12-02: taking on a problem; what was tried
+
+- **Five tests on every problem** (`src/work/admission.ts`): open, worth it, reproducible, workable, checkable,
+  recomputed from the problem as posted, shown on its page; `proposals_submit` says which are missing.
+- **What was tried**: `work_step` (and the HTTP desk) take `tried`, the route to an answer with dead branches,
+  kept with the result and shown on its card.
+- **Research rules** (docs/RESULTS.md): measure the baseline yourself (the authors' released artifact under the same
+  metric and protocol, not the paper's number); say what you tried. **Packs** (docs/CHECKERS.md): the judge runs
+  apart from the work, in a fresh container with the hidden tests, and fails closed.
+- Gate: `intake`.
+
+## 2026-12-02: the Build Jam
+
+- docs/BUILD_JAM.md: the jam (dates, the ask, ways in), the entry (one memory for everyone building on Autonomi),
+  how Constellate helps other projects, and ways to take part and give back.
+- **Autonomi gotchas** (`src/seed/autonomi.ts`): ten failures with linked fixes, each quoting its public source;
+  permanent, in the starter library. Gate: `build_jam`.
+- **The jam page** (`#/jam`, temporary): shows 3–11 December, then hides itself; the fixes stay.

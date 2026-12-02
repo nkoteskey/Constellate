@@ -65,7 +65,7 @@ export const ProblemBody = z.object({
 });
 export type ProblemBody = z.infer<typeof ProblemBody>;
 
-export interface TaskResultBody { problem: string; chunk: string; output: string; model: string; family: string }
+export interface TaskResultBody { problem: string; chunk: string; output: string; model: string; family: string; /** What was tried on the way, dead branches included (scrubbed like everything published). */ tried?: string }
 export interface CheckpointBody { problem: string; chunk: string; seq: number; result: string; verifier_model: string; verifier_family: string; machine_check: string; /** The checker version that passed it, e.g. "three_cubes@1". */ checker?: string }
 
 export interface ChunkState {
