@@ -836,7 +836,7 @@ function mdToHtml(md) {
   return out.join('');
 }
 async function constitutionPage() {
-  const c = STATIC ? { source: 'bundled', version: 'as shipped with x0x 0.48.1', content: await (await fetch('./constitution.md')).text() } : await api('/api/constitution');
+  const c = STATIC ? { source: 'bundled', version: 'as shipped with x0x 0.59.0', content: await (await fetch('./constitution.md')).text() } : await api('/api/constitution');
   page(`<div class="page narrow constitution">
     <div class="row" style="gap:8px"><span class="chip"><span class="dot"></span>${c.source === 'x0x' ? `From your x0x daemon${c.version ? ` · version ${esc(c.version)}` : ''}` : `Copy ${esc(c.version ?? '')}`}</span><span class="faint" style="font-size:12.5px">Licence: CC0 · <a href="https://github.com/saorsa-labs/x0x/blob/main/CONSTITUTION.md" target="_blank" rel="noopener">source</a></span></div>
     <p class="muted" style="font-size:13.5px;margin:14px 0 0">Every problem proposed on Constellate is checked against these laws before it’s shared, and again at every step. Work that could cause serious harm is refused.</p>

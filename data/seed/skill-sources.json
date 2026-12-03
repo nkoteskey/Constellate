@@ -32,11 +32,12 @@
   "x0x": {
     "repo": "saorsa-labs/x0x",
     "path": "SKILL.md",
-    "tag": "v0.48.1"
+    "tag": "v0.59.0"
   },
   "autonomi": {
-    "repo": "WithAutonomi/ant-sdk",
+    "host": "gitlab.com",
+    "repo": "autonomi/ant-sdk",
     "path": "skill.md",
-    "commit": "3184f88c34779d6d449f2c4d76bfae77e4d2aa3e"
+    "commit": "6a54df54a3623e24586684ac0695a52717aedd31"
   }
 }

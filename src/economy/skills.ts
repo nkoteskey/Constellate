@@ -42,7 +42,7 @@ export const SKILL_GROUPS = [
 export type SkillGroup = (typeof SKILL_GROUPS)[number]['id'];
 
 export function skillGroup(repo: string, org?: string): SkillGroup {
-  if (repo === 'saorsa-labs/x0x' || repo === 'WithAutonomi/ant-sdk' || repo === 'nkoteskey/Constellate') return 'network';
+  if (repo === 'saorsa-labs/x0x' || repo === 'autonomi/ant-sdk' || repo === 'WithAutonomi/ant-sdk' /* records seeded before the move to GitLab */ || repo === 'nkoteskey/Constellate') return 'network';
   if (repo === 'wrencanfly/research-loop-skills') return 'research';
   return repo || org ? 'public' : 'shared';
 }
