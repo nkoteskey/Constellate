@@ -1013,3 +1013,7 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
 - **0.2.0 and 0.2.1 are on npm** (0.2.1 by the release workflow with trusted publishing). The Connect page's "With
   the next release" labels are gone, and the GitHub Action is referenced as `@v0.2.1`. **NEEDS HUMAN:** that tag
   doesn't exist yet (only v0.1.0 and v0.1.1): create the v0.2.1 release on GitHub, on main.
+- **Amazon Ergo** (1.1T parameters, 55B active; open weights, 1 Dec 2026) added for technology and engineering:
+  too big for one computer (626 GB at 4-bit), so pooled clusters or Amazon Bedrock. docs/CHECKERS.md now names the
+  Lean libraries the Lean pack needs: Mathlib (pinned tag, prebuilt cache), Physlib (formerly PhysLean; about 210
+  formalisation TODOs) and formal-conjectures.

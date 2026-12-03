@@ -69,6 +69,20 @@ A proof only counts for the statement it was posted for:
   by reference (on Autonomi, by hash) and a fast, verified DRAT checker. Answers sent as a step are capped at
   20,000 characters; longer ones are refused with that reason, never cut short.
 
+### The libraries it needs
+
+- **Mathlib** (leanprover-community/mathlib4, Apache-2.0): almost every Lean statement of real mathematics is
+  written against it, including formal-conjectures' open problems. The pack pins one Mathlib tag (they follow
+  Lean's releases, about monthly) and the matching Lean toolchain, and fetches the prebuilt cache once
+  (`lake exe cache get`, roughly 4–5 GB) instead of building it.
+- **Physlib** (leanprover-community/physlib, Apache-2.0; formerly PhysLean and HepLean, merged with
+  Lean-QuantumInfo in February 2026), on top of Mathlib: quantum mechanics, classical mechanics, relativity,
+  cosmology, field theory, quantum information. Its TODO list (physlib.io/todo, about 210 items) is formalisation
+  of known physics, which suits steps "within reach" for the physics side of the maths and physics realm.
+- **formal-conjectures** (google-deepmind, Apache-2.0 code, CC BY 4.0 statements): open problems already stated in
+  Lean, each tagged open or solved. Its own rule is that long proofs live elsewhere and are linked, which matches
+  storing certificates by reference.
+
 ## Adding one
 
 1. Write it to the rule above, with its controls, and a second checker where one is possible.

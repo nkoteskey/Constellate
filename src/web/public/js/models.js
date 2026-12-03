@@ -91,6 +91,7 @@ export const SPECIALISTS = [
   // Technology and infrastructure (and engineering): coding models answer steps directly.
   { id: 'qwen3.8-27b', name: 'Qwen3.8 27B', realm: 'tech_infrastructure', kind: 'llm', family: 'qwen', params: 27, needGB: 17, est: true, licence: 'Apache-2.0', good: 'code, systems and engineering work; long context (262K)', limits: '', hf: 'Qwen/Qwen3.8-27B', source: 'https://huggingface.co/Qwen/Qwen3.8-27B' },
   { id: 'qwen3-coder-next', name: 'Qwen3-Coder-Next', realm: 'tech_infrastructure', kind: 'llm', family: 'qwen', params: 80, active: 3, needGB: 52, licence: 'Apache-2.0', good: 'coding agents; fast (3B active) on big-memory Macs and pooled computers', limits: 'needs a lot of memory', ollama: 'qwen3-coder-next', hf: 'Qwen/Qwen3-Coder-Next', source: 'https://huggingface.co/Qwen/Qwen3-Coder-Next' },
+  { id: 'amazon-ergo', name: 'Amazon Ergo (1.1T)', realm: 'tech_infrastructure', kind: 'llm', family: 'amazon', params: 1100, active: 55, needGB: 626, licence: 'Amazon Ergo Open-Weights License (free, commercial use allowed, acceptable-use policy)', released: '2026-12-01', good: 'coding and agents; 1M-token context. Open weights, so pooled computers can run it; or hosted on Amazon Bedrock by API key', limits: 'far too big for one computer (626 GB at 4-bit): a large pooled cluster, or Bedrock (paid)', hf: 'Amazon-FMR/Ergo', source: 'https://huggingface.co/Amazon-FMR/Ergo' },
   { id: 'devstral-small-2', name: 'Devstral Small 2 (24B)', realm: 'tech_infrastructure', kind: 'llm', family: 'mistral', params: 24, needGB: 15, est: true, licence: 'Apache-2.0', good: 'coding agents, a second family to check Qwen’s work', limits: '', hf: 'mistralai/Devstral-Small-2-24B-Instruct-2512', source: 'https://docs.mistral.ai' },
 ];
 
@@ -100,13 +101,14 @@ export const SPECIALISTS = [
  */
 export function specialistsFor(realm, budgetGB) {
   return SPECIALISTS.filter((m) => m.realm === realm && (budgetGB == null || m.needGB <= budgetGB))
-    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'llm' ? -1 : 1) || b.params - a.params);
+    // With a budget: the strongest that fits first. Without one: the easiest to run first.
+    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'llm' ? -1 : 1) || (budgetGB == null ? a.needGB - b.needGB : b.params - a.params));
 }
 
 /** A model's family, from its name. Verification must come from a different family. */
 export function familyOf(model = '') {
   const m = String(model).toLowerCase();
-  const rules = [['goedel', 'qwen'], ['devstral', 'mistral'], ['chemdfm', 'llama'], ['claude', 'claude'], ['gpt-oss', 'gpt-oss'], ['gpt', 'openai'], ['o1', 'openai'], ['o3', 'openai'], ['o4', 'openai'], ['gemini', 'gemini'], ['gemma', 'gemma'], ['qwen', 'qwen'], ['qwq', 'qwen'], ['llama', 'llama'], ['mixtral', 'mistral'], ['mistral', 'mistral'], ['ministral', 'mistral'], ['deepseek', 'deepseek'], ['phi', 'phi'], ['grok', 'grok'], ['command', 'cohere'], ['kimi', 'kimi'], ['glm', 'glm']];
+  const rules = [['ergo', 'amazon'], ['nova', 'amazon'], ['goedel', 'qwen'], ['devstral', 'mistral'], ['chemdfm', 'llama'], ['claude', 'claude'], ['gpt-oss', 'gpt-oss'], ['gpt', 'openai'], ['o1', 'openai'], ['o3', 'openai'], ['o4', 'openai'], ['gemini', 'gemini'], ['gemma', 'gemma'], ['qwen', 'qwen'], ['qwq', 'qwen'], ['llama', 'llama'], ['mixtral', 'mistral'], ['mistral', 'mistral'], ['ministral', 'mistral'], ['deepseek', 'deepseek'], ['phi', 'phi'], ['grok', 'grok'], ['command', 'cohere'], ['kimi', 'kimi'], ['glm', 'glm']];
   for (const [k, f] of rules) if (m.includes(k)) return f;
   return 'unknown';
 }

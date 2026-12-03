@@ -26,6 +26,9 @@ describe('specialist models', () => {
   it('CellGemma is listed for the life sciences, as a tool, not a chat model', () => {
     expect(specialistsFor('life_sciences').find((m) => m.id === 'cellgemma-e4b')).toMatchObject({ kind: 'tool', licence: 'Apache-2.0', hf: 'google/cellgemma-e4b' });
     expect(specialistsFor('philosophy_ethics')).toEqual([]); // general models are the right choice there
+    // Amazon's 1.1-trillion-parameter Ergo is listed, but never first where no computer's size is known.
+    expect(specialistsFor('tech_infrastructure').at(-1)).toMatchObject({ id: 'amazon-ergo', family: 'amazon' });
+    expect(familyOf('Amazon-FMR/Ergo')).toBe('amazon');
   });
 
   it('suggestions fit the computer, models that answer steps first', () => {
