@@ -155,7 +155,20 @@ function suggestionHtml(s) {
     ${s.verifier ? row('Checker', s.verifier, `A different family, so it can check other contributors’ work. The network never trusts one family alone.`) : ''}
     ${s.alternatives.length ? `<p class="faint" style="font-size:13px;margin:0">Also fits: ${s.alternatives.map((a) => `${esc(a.name)} (~${a.needGB} GB)`).join(' · ')}</p>` : ''}
     ${s.notes.map((n) => `<p class="faint" style="font-size:13px;margin:0">${esc(n)}</p>`).join('')}
+    ${specialistsHtml(s.specialists)}
   </div>`;
+}
+
+const FIELD = { maths_physics: 'Mathematics and physics', life_sciences: 'Life sciences', planet_energy: 'Planet and energy', tech_infrastructure: 'Technology and engineering' };
+/** Specialist models by field that fit this computer (src/web/public/js/models.js, SPECIALISTS). */
+export function specialistsHtml(byField) {
+  const fields = Object.entries(byField ?? {});
+  if (!fields.length) return '';
+  const item = (m) => `<li style="margin-top:6px"><b>${esc(m.name)}</b> <span class="chip sm${m.kind === 'llm' ? ' ok' : ''}">${m.kind === 'llm' ? 'answers steps' : 'a tool, not a chat model'}</span> <span class="faint">~${m.needGB} GB${m.est ? ' (est.)' : ''} · ${esc(m.licence)}</span><div class="faint" style="font-size:12.5px">${esc(m.good)}${m.limits ? `. ${esc(m.limits)}` : ''}. ${m.ollama ? `<code>ollama pull ${esc(m.ollama)}</code>` : m.hf ? `<a href="https://huggingface.co/${esc(m.hf)}" target="_blank" rel="noopener">${esc(m.hf)}</a>` : ''}</div></li>`;
+  return `<details style="margin-top:6px"><summary class="eyebrow" style="cursor:pointer">Specialists by field (${fields.reduce((n, [, l]) => n + l.length, 0)} fit)</summary>
+    <p class="faint" style="font-size:12.5px;margin:6px 0 0">Models trained for one field. Those that answer steps can take that field's problems; tools need their own input (cells, DNA, atoms, weather grids) and help a person or agent build an answer. For philosophy and art, strong general models are the right choice.</p>
+    ${fields.map(([f, l]) => `<div style="margin-top:10px"><div style="font-weight:600;font-size:13.5px">${esc(FIELD[f] ?? f)}</div><ul style="margin:0;padding-left:18px;font-size:13.5px">${l.map(item).join('')}</ul></div>`).join('')}
+  </details>`;
 }
 
 /**

@@ -447,7 +447,8 @@ select.field { width: 100%; background: rgba(0,0,0,.28); color: var(--fg); borde
 .who-dot.online::after { content: ""; position: absolute; right: 0; bottom: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--bg, #05070d); }
 
 @media (max-width: 720px) { #lend-top span { display: none; } #lend-top { padding: 7px 10px; } }
-@media (max-width: 1240px) { #lend-top span { display: none; } #lend-top { padding: 7px 10px; } }
+@media (max-width: 1240px) { #lend-top span { display: none; } #lend-top { padding: 7px 10px; } .top .end .btn.agent span { display: none; } .top .end .btn.agent .short { display: inline; } nav.views a { padding-left: 10px; padding-right: 10px; } }
+@media (max-width: 1400px) { .top .end #motion .lbl { display: none; } .top .end #motion .ic { display: inline-flex; } #motion { padding: 8px 10px; } }
 
 /* Unread messages on the Me tab */
 nav.views a[data-view="me"] { position: relative; }
