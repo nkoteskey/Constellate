@@ -5,7 +5,7 @@ next run on the same workflow, job and branch goes green, the summary says what 
 network whether a suggested fix was the one that worked.
 
 ```yaml
-- uses: nkoteskey/Constellate@v0.2.0
+- uses: nkoteskey/Constellate@v0.2.1
   with:
     run: npm test
 ```

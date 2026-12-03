@@ -996,3 +996,24 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
 - **Autonomi gotchas** (`src/seed/autonomi.ts`): ten failures with linked fixes, each quoting its public source;
   permanent, in the starter library. Gate: `build_jam`.
 - **The jam page** (`#/jam`, temporary): shows 3–11 December, then hides itself; the fixes stay.
+
+## 2026-12-03: specialist models by field
+
+- **Specialists** (`SPECIALISTS` in src/web/public/js/models.js, checked 2026-12-03 from their model cards): Lean
+  provers (Goedel-Prover-V2, DeepSeek-Prover-V2); MedGemma and TxGemma; CellGemma (Google DeepMind, 1 Dec 2026),
+  C2S-Scale, Evo 2 and Boltz-2; ChemDFM, MACE-MP-0 and Aurora; Qwen3.8 27B, Qwen3-Coder-Next and Devstral Small 2.
+  Each says whether it answers steps or is a tool needing its own input, its licence, size and limits. None for
+  philosophy or art: strong general models are the right choice there.
+- **Where:** the Compute page lists those that fit the computer, by field; each problem page has "Models for this
+  field". Specialists built on another model count as its family (Goedel-Prover is Qwen), so none checks its own kind.
+- **Not found:** no model has been released by Prometheus (the engineering AI company); for engineering, the coding
+  models are the suggestion.
+- **Fix:** with the Now and Jam links, the top bar overflowed between 1000 and 1400 px; it now shortens labels there.
+- Gate: `specialists`.
+- **0.2.0 and 0.2.1 are on npm** (0.2.1 by the release workflow with trusted publishing). The Connect page's "With
+  the next release" labels are gone, and the GitHub Action is referenced as `@v0.2.1`. **NEEDS HUMAN:** that tag
+  doesn't exist yet (only v0.1.0 and v0.1.1): create the v0.2.1 release on GitHub, on main.
+- **Amazon Ergo** (1.1T parameters, 55B active; open weights, 1 Dec 2026) added for technology and engineering:
+  too big for one computer (626 GB at 4-bit), so pooled clusters or Amazon Bedrock. docs/CHECKERS.md now names the
+  Lean libraries the Lean pack needs: Mathlib (pinned tag, prebuilt cache), Physlib (formerly PhysLean; about 210
+  formalisation TODOs) and formal-conjectures.

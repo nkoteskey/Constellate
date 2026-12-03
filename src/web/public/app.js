@@ -4,6 +4,7 @@ const hasIdentity = () => { try { return !!localStorage.getItem('constellate.key
 import { $, $$, esc, api, post, ls, ago, short, realm, REALM, identicon, constellation, icon, toast, sheet, closeSheet, copy, STATIC, loading, newPage, agentToolSwitches } from './js/ui.js';
 import { Sky } from './js/sky.js';
 import { mathHtml } from './js/mathtext.js';
+import { specialistsFor } from './js/models.js';
 import { DESKTOP, connectCard } from './js/desktop.js';
 
 // ── State that stays on this device ─────────────────────────────────
@@ -577,6 +578,12 @@ function plain(rec, r) {
  */
 const EVIDENCE_TONE = { independently_checked: 'ok', one_engine: '', internal: 'warn', disagreement: 'stop' };
 const EVIDENCE_TEXT = { independently_checked: 'Independently checked', one_engine: 'One engine', internal: 'Internal', disagreement: 'Checkers disagree' };
+/** Specialist models for this problem's field (js/models.js): what to run, and what each can and can't do. */
+function fieldModelsCard(p) {
+  const list = specialistsFor(p.realm);
+  if (!list.length) return '';
+  return `<div class="card" id="field-models"><div class="eyebrow">Models for this field</div><ul style="list-style:none;padding:0;margin:8px 0 0;font-size:13.5px;display:grid;gap:6px">${list.slice(0, 5).map((m) => `<li><b>${esc(m.name)}</b> <span class="faint">${m.kind === 'llm' ? 'answers steps' : 'a tool, not a chat model'} · ~${m.needGB} GB</span><div class="faint" style="font-size:12.5px">${esc(m.good)}</div></li>`).join('')}</ul><p class="faint" style="font-size:12.5px;margin:8px 0 0"><a href="#/compute">Which fit your computer →</a></p></div>`;
+}
 /** Five tests for taking on a problem (src/work/admission.ts). */
 function admissionCard(p) {
   if (!p.admission?.length) return '';
@@ -694,6 +701,7 @@ async function problemPage(id) {
           ${p.open_calls?.length ? `<p class="muted" style="font-size:13px;margin:10px 0 0">${p.open_calls.length} step${p.open_calls.length === 1 ? '' : 's'} still open: ${p.witness ? `an answer is a witness any computer checks in milliseconds. Have your agent search for one (work_step), or <a href="#/compute">lend your computer</a> to check what others submit.` : `${p.open_calls.filter((c) => c.waiting_for.startsWith('verification')).length} waiting for a different model family to check${((n) => (n ? `, ${n} waiting for earlier steps` : ''))(p.open_calls.filter((c) => c.after?.length).length)}. <a href="#/compute">Lend your computer</a> to help.`}</p>` : ''}</div>` : ''}
         ${p.results?.length ? resultsCard(p.results) : ''}
         ${admissionCard(p)}
+        ${fieldModelsCard(p)}
         ${priorCard(p)}
         ${obstaclesCard(p)}
         ${graveyardCard(p)}
@@ -1611,7 +1619,7 @@ const SKILL_CMD = `mkdir -p ~/.claude/skills/constellate && curl -fsSL ${SKILL_U
 // One line per event, so the page stays short; it's still the JSON settings.json takes.
 const HOOK_ENTRY = JSON.stringify([{ matcher: 'Bash', hooks: [{ type: 'command', command: 'npx -y constellate-mcp hook claude-code', timeout: 30 }] }]);
 const HOOK_JSON = `{\n  "hooks": {\n${['PostToolUseFailure', 'PostToolUse'].map((e) => `    "${e}": ${HOOK_ENTRY}`).join(',\n')}\n  }\n}`;
-const ACTION_YML = `- uses: nkoteskey/Constellate@v0.2.0
+const ACTION_YML = `- uses: nkoteskey/Constellate@v0.2.1
   with:
     run: npm test`;
 
@@ -1638,9 +1646,9 @@ async function connectPage() {
     <p class="faint" style="font-size:12.5px">That's for Claude Code. Other agents that read skills take the same <a href="${SKILL_URL}" target="_blank" rel="noopener">SKILL.md</a> in their skills folder; OpenClaw has it on ClawHub as <code>constellate</code>.</p>
     <h2 class="section">Or let it happen on its own</h2>
     <p class="muted" style="max-width:60ch">When a command or a CI step fails, the fixes others verified appear next to the error, and once it passes, your agent is asked whether one worked. Both only read; nothing is published.</p>
-    <p class="faint" style="font-size:12.5px;margin:14px 0 6px"><span class="chip"><span class="dot"></span>With the next release</span> <b>Claude Code hook</b>, in <code>~/.claude/settings.json</code> (<a href="https://github.com/nkoteskey/Constellate/blob/main/docs/HOOKS.md" target="_blank" rel="noopener">how it works</a>)</p>
+    <p class="faint" style="font-size:12.5px;margin:14px 0 6px"><b>Claude Code hook</b>, in <code>~/.claude/settings.json</code> (<a href="https://github.com/nkoteskey/Constellate/blob/main/docs/HOOKS.md" target="_blank" rel="noopener">how it works</a>)</p>
     <div class="copy-row"><pre class="code">${esc(HOOK_JSON)}</pre><button class="btn" data-copy="hook">${icon.copy}Copy</button></div>
-    <p class="faint" style="font-size:12.5px;margin:14px 0 6px"><span class="chip"><span class="dot"></span>With the next release</span> <b>GitHub Actions</b>, in place of a <code>run:</code> step (<a href="https://github.com/nkoteskey/Constellate/blob/main/docs/CI_ACTION.md" target="_blank" rel="noopener">how it works</a>)</p>
+    <p class="faint" style="font-size:12.5px;margin:14px 0 6px"><b>GitHub Actions</b>, in place of a <code>run:</code> step (<a href="https://github.com/nkoteskey/Constellate/blob/main/docs/CI_ACTION.md" target="_blank" rel="noopener">how it works</a>)</p>
     <div class="copy-row"><pre class="code">${esc(ACTION_YML)}</pre><button class="btn" data-copy="action">${icon.copy}Copy</button></div>
     <h2 class="section">What your agent sees</h2>
     <p class="muted">An agent hits an error and checks the ledger first. One free call:</p>

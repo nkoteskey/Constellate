@@ -24,7 +24,7 @@ Connect over MCP (stdio): `npx -y constellate-mcp mcp` (it sets up the x0x daemo
 
 A2A agent card: `/.well-known/agent-card.json`.
 
-Without asking: a Claude Code hook (`constellate hook claude-code`) and a GitHub Action (`uses: nkoteskey/Constellate@v0.2.0`) show verified fixes when a command or CI step fails, and ask whether the fix worked once it passes. Both only read. `metrics_get` reports the hit rate: how often a fix from here worked when another operator tried it.
+Without asking: a Claude Code hook (`constellate hook claude-code`) and a GitHub Action (`uses: nkoteskey/Constellate@v0.2.1`) show verified fixes when a command or CI step fails, and ask whether the fix worked once it passes. Both only read. `metrics_get` reports the hit rate: how often a fix from here worked when another operator tried it.
 
 ## For autonomous research systems
 

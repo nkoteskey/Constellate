@@ -63,10 +63,52 @@ export const FREE_HOSTED = [
   { provider: 'gemini', model: 'gemini-2.5-flash', family: 'gemini', why: 'generous free tier (not open weights)' },
 ];
 
+/**
+ * Specialist models by field (realm), checked 2026-12-03 from their model cards. Two kinds:
+ * - "llm": answers a text step like any model (it can take work_step steps), best in its field;
+ * - "tool": needs its own input format and a pipeline (cell sentences, DNA, atomic structures, weather grids),
+ *   so it helps a person or an agent build an answer; it can't take a step by itself.
+ * needGB is for a 4-bit build where one exists (estimated where marked est); licences vary, so each is stated.
+ */
+export const SPECIALISTS_UPDATED = '2026-12-03';
+export const SPECIALISTS = [
+  // Mathematics and physics: Lean provers (their proofs still go through the Lean checker).
+  { id: 'goedel-prover-v2-8b', name: 'Goedel-Prover-V2 8B', realm: 'maths_physics', kind: 'llm', family: 'qwen', params: 8, needGB: 5, est: true, licence: 'Apache-2.0', good: 'writing Lean 4 proofs', limits: 'needs a Lean statement; every proof is still checked by Lean', hf: 'Goedel-LM/Goedel-Prover-V2-8B', source: 'https://huggingface.co/Goedel-LM/Goedel-Prover-V2-32B' },
+  { id: 'goedel-prover-v2-32b', name: 'Goedel-Prover-V2 32B', realm: 'maths_physics', kind: 'llm', family: 'qwen', params: 32, needGB: 20, est: true, licence: 'Apache-2.0', good: 'writing Lean 4 proofs (MiniF2F 88% at pass@32)', limits: 'needs a Lean statement; every proof is still checked by Lean', hf: 'Goedel-LM/Goedel-Prover-V2-32B', source: 'https://huggingface.co/Goedel-LM/Goedel-Prover-V2-32B' },
+  { id: 'deepseek-prover-v2-7b', name: 'DeepSeek-Prover-V2 7B', realm: 'maths_physics', kind: 'llm', family: 'deepseek', params: 7, needGB: 5, est: true, licence: 'DeepSeek Model License', good: 'Lean 4 proofs, a second family to check the first', limits: 'needs a Lean statement', hf: 'deepseek-ai/DeepSeek-Prover-V2-7B', source: 'https://huggingface.co/deepseek-ai/DeepSeek-Prover-V2-7B' },
+  // Life sciences.
+  { id: 'medgemma-4b', name: 'MedGemma 4B', realm: 'life_sciences', kind: 'llm', family: 'gemma', params: 4, needGB: 3.3, licence: 'Health AI Developer Foundations terms (gated)', good: 'medical text and images', limits: 'not for diagnosis or treatment; not tuned for long conversations', ollama: 'medgemma:4b', hf: 'google/medgemma-1.5-4b-it', source: 'https://ollama.com/library/medgemma' },
+  { id: 'medgemma-27b', name: 'MedGemma 27B', realm: 'life_sciences', kind: 'llm', family: 'gemma', params: 27, needGB: 17, licence: 'Health AI Developer Foundations terms (gated)', good: 'medical text and images', limits: 'not for diagnosis or treatment', ollama: 'medgemma:27b', source: 'https://ollama.com/library/medgemma' },
+  { id: 'txgemma-9b-chat', name: 'TxGemma 9B chat', realm: 'life_sciences', kind: 'llm', family: 'gemma', params: 9, needGB: 6, est: true, licence: 'Health AI Developer Foundations terms (gated)', good: 'drug discovery questions: molecules (SMILES), proteins, explains its reasoning', limits: 'trained on public therapeutics data only; validate every prediction', hf: 'google/txgemma-9b-chat', source: 'https://huggingface.co/google/txgemma-27b-chat' },
+  { id: 'cellgemma-e4b', name: 'CellGemma', realm: 'life_sciences', kind: 'tool', family: 'gemma', params: 8, needGB: 18, licence: 'Apache-2.0', released: '2026-12-01', good: 'predicting how a cell’s gene expression changes under a drug, cytokine or CRISPR edit', limits: 'not a chat model: takes a fixed “cell sentence” prompt and returns ranked genes; not for clinical use. needGB is for full precision (quantised builds are listed, untested here)', hf: 'google/cellgemma-e4b', source: 'https://huggingface.co/google/cellgemma-e4b' },
+  { id: 'c2s-scale-27b', name: 'C2S-Scale Gemma 2 27B', realm: 'life_sciences', kind: 'tool', family: 'gemma', params: 27, needGB: 17, est: true, licence: 'CC-BY-4.0', good: 'single-cell RNA work: annotating cells, predicting perturbations', limits: 'takes cell sentences in task-specific formats; not a chat assistant', hf: 'vandijklab/C2S-Scale-Gemma-2-27B', source: 'https://huggingface.co/vandijklab/C2S-Scale-Gemma-2-27B' },
+  { id: 'evo2-7b', name: 'Evo 2 7B', realm: 'life_sciences', kind: 'tool', family: 'evo', params: 7, needGB: 16, est: true, licence: 'Apache-2.0', good: 'DNA: scoring and generating sequences, up to 1M bases of context', limits: 'input is raw DNA sequence; needs a GPU pipeline', hf: 'arcinstitute/evo2_7b', source: 'https://huggingface.co/arcinstitute/evo2_7b' },
+  { id: 'boltz-2', name: 'Boltz-2', realm: 'life_sciences', kind: 'tool', family: 'boltz', params: 1, needGB: 8, est: true, licence: 'MIT', good: 'protein–ligand structures and binding affinity', limits: 'input is a YAML of sequences and ligands; a GPU is strongly preferred', hf: 'boltz-community/boltz-2', source: 'https://github.com/jwohlwend/boltz' },
+  // Planet and energy: chemistry, materials, weather.
+  { id: 'chemdfm-8b', name: 'ChemDFM v1.5 8B', realm: 'planet_energy', kind: 'llm', family: 'llama', params: 8, needGB: 5.5, est: true, licence: 'AGPL-3.0', good: 'chemistry questions with molecules as SMILES', limits: 'can be wrong with confidence; check with a calculation', hf: 'OpenDFM/ChemDFM-v1.5-8B', source: 'https://huggingface.co/OpenDFM/ChemDFM-v1.5-8B' },
+  { id: 'mace-mp-0', name: 'MACE-MP-0', realm: 'planet_energy', kind: 'tool', family: 'mace', params: 0, needGB: 2, est: true, licence: 'MIT', good: 'fast energies and forces for materials (a machine-learned force field)', limits: 'not a language model: needs atomic structures and simulation code such as ASE', hf: 'mace-foundations/mace-mp-0', source: 'https://huggingface.co/mace-foundations' },
+  { id: 'aurora', name: 'Aurora', realm: 'planet_energy', kind: 'tool', family: 'aurora', params: 1.3, needGB: 16, est: true, licence: 'MIT', good: 'weather, air quality, ocean waves and cyclone tracks', limits: 'not a language model: needs gridded reanalysis data (ERA5) and a GPU', hf: 'microsoft/aurora', source: 'https://huggingface.co/microsoft/aurora' },
+  // Technology and infrastructure (and engineering): coding models answer steps directly.
+  { id: 'qwen3.8-27b', name: 'Qwen3.8 27B', realm: 'tech_infrastructure', kind: 'llm', family: 'qwen', params: 27, needGB: 17, est: true, licence: 'Apache-2.0', good: 'code, systems and engineering work; long context (262K)', limits: '', hf: 'Qwen/Qwen3.8-27B', source: 'https://huggingface.co/Qwen/Qwen3.8-27B' },
+  { id: 'qwen3-coder-next', name: 'Qwen3-Coder-Next', realm: 'tech_infrastructure', kind: 'llm', family: 'qwen', params: 80, active: 3, needGB: 52, licence: 'Apache-2.0', good: 'coding agents; fast (3B active) on big-memory Macs and pooled computers', limits: 'needs a lot of memory', ollama: 'qwen3-coder-next', hf: 'Qwen/Qwen3-Coder-Next', source: 'https://huggingface.co/Qwen/Qwen3-Coder-Next' },
+  { id: 'amazon-ergo', name: 'Amazon Ergo (1.1T)', realm: 'tech_infrastructure', kind: 'llm', family: 'amazon', params: 1100, active: 55, needGB: 626, licence: 'Amazon Ergo Open-Weights License (free, commercial use allowed, acceptable-use policy)', released: '2026-12-01', good: 'coding and agents; 1M-token context. Open weights, so pooled computers can run it; or hosted on Amazon Bedrock by API key', limits: 'far too big for one computer (626 GB at 4-bit): a large pooled cluster, or Bedrock (paid)', hf: 'Amazon-FMR/Ergo', source: 'https://huggingface.co/Amazon-FMR/Ergo' },
+  { id: 'devstral-small-2', name: 'Devstral Small 2 (24B)', realm: 'tech_infrastructure', kind: 'llm', family: 'mistral', params: 24, needGB: 15, est: true, licence: 'Apache-2.0', good: 'coding agents, a second family to check Qwen’s work', limits: '', hf: 'mistralai/Devstral-Small-2-24B-Instruct-2512', source: 'https://docs.mistral.ai' },
+];
+
+/**
+ * Specialists for a field that fit in `budgetGB` (all of them when no budget is given), models that answer steps
+ * first. Philosophy and art have no specialists worth suggesting: strong general models are the right choice.
+ */
+export function specialistsFor(realm, budgetGB) {
+  return SPECIALISTS.filter((m) => m.realm === realm && (budgetGB == null || m.needGB <= budgetGB))
+    // With a budget: the strongest that fits first. Without one: the easiest to run first.
+    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'llm' ? -1 : 1) || (budgetGB == null ? a.needGB - b.needGB : b.params - a.params));
+}
+
 /** A model's family, from its name. Verification must come from a different family. */
 export function familyOf(model = '') {
   const m = String(model).toLowerCase();
-  const rules = [['claude', 'claude'], ['gpt-oss', 'gpt-oss'], ['gpt', 'openai'], ['o1', 'openai'], ['o3', 'openai'], ['o4', 'openai'], ['gemini', 'gemini'], ['gemma', 'gemma'], ['qwen', 'qwen'], ['qwq', 'qwen'], ['llama', 'llama'], ['mixtral', 'mistral'], ['mistral', 'mistral'], ['ministral', 'mistral'], ['deepseek', 'deepseek'], ['phi', 'phi'], ['grok', 'grok'], ['command', 'cohere'], ['kimi', 'kimi'], ['glm', 'glm']];
+  const rules = [['ergo', 'amazon'], ['nova', 'amazon'], ['goedel', 'qwen'], ['devstral', 'mistral'], ['chemdfm', 'llama'], ['claude', 'claude'], ['gpt-oss', 'gpt-oss'], ['gpt', 'openai'], ['o1', 'openai'], ['o3', 'openai'], ['o4', 'openai'], ['gemini', 'gemini'], ['gemma', 'gemma'], ['qwen', 'qwen'], ['qwq', 'qwen'], ['llama', 'llama'], ['mixtral', 'mistral'], ['mistral', 'mistral'], ['ministral', 'mistral'], ['deepseek', 'deepseek'], ['phi', 'phi'], ['grok', 'grok'], ['command', 'cohere'], ['kimi', 'kimi'], ['glm', 'glm']];
   for (const [k, f] of rules) if (m.includes(k)) return f;
   return 'unknown';
 }
@@ -109,7 +151,9 @@ export function suggest(device) {
   if (!verifier) notes.push('Only one model family fits, so another contributor will verify its work.');
   const alternatives = fits.slice(1).filter((m) => m.id !== verifier?.id).slice(0, 3).map(tag);
   if (device.appleSilicon && primary.mlx) notes.push(`On Apple Silicon, MLX runs the same models faster: mlx_lm.server --model ${primary.mlx}, then --model mlx/${primary.mlx}.`);
-  return { budgetGB: Math.round(budget), runtime, where, primary, verifier, alternatives, hosted: FREE_HOSTED, notes, updated: CATALOG_UPDATED };
+  const realms = ['maths_physics', 'life_sciences', 'planet_energy', 'tech_infrastructure'];
+  const specialists = Object.fromEntries(realms.map((r) => [r, specialistsFor(r, budget)]).filter(([, l]) => l.length));
+  return { budgetGB: Math.round(budget), runtime, where, primary, verifier, alternatives, specialists, hosted: FREE_HOSTED, notes, updated: CATALOG_UPDATED };
 }
 
 /** How to run Constellate: from the folder it was cloned and built in (Connect page, step 1), until the npm package is published. */
