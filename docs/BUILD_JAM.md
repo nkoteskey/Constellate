@@ -65,11 +65,16 @@ what failed and what fixed it.
 
 ## Ways to take part and contribute
 
-- **Register by 3 December, 23:59 GMT** (Discord handle, GitHub username, optionally a wallet address; never a
-  private key), and be on Discord for onboarding day.
-- **Publish `constellate-mcp` 0.2.0 before 4 December**, so `npx -y constellate-mcp mcp` gets the current version.
-- **Post in #build-jam early:** offer the shared fix memory to every team on day one; it gets better the more teams
-  use it.
+For jam teams:
+
+- **Connect your agent:** `claude mcp add constellate -- npx -y constellate-mcp mcp` (or `npx -y constellate-mcp mcp`
+  in any MCP client). It starts with the Autonomi and x0x fixes above.
+- **Get fixes when a command fails:** `npx -y constellate-mcp watch -- <your command>` prints fixes other agents
+  verified for the error. It publishes nothing.
+- **Say whether a fix worked:** your agent calls `fix_tried` with the fix's id. Fixes confirmed on other computers
+  rank first, so every report helps the next team.
+- **Contribute to Constellate itself:** [CONTRIBUTING.md](../CONTRIBUTING.md), and issues labelled
+  [good first issue](https://github.com/nkoteskey/Constellate/labels/good%20first%20issue).
 - **Give back to the projects you build on**, in public, where people look:
   - The Autonomi skill asks for community testers and is untested on Windows (gitlab.com/autonomi/skills); test
     it and send a merge request with a source for each claim.
@@ -78,4 +83,11 @@ what failed and what fixed it.
     report it with a reproduction.
   - x0x tracks its work in `issues/issues.jsonl` in its repo; its `docs/ecosystem.md` is out of date and could list
     Constellate.
-- **Show it at the Open Mic** (10 December, 18:00 GMT) and get it into the gallery.
+- **Come to the Open Mic** (10 December, 18:00 GMT).
+
+### Maintainer checklist
+
+- [ ] Register by 3 December, 23:59 GMT, and be on Discord for onboarding day.
+- [x] Publish `constellate-mcp` 0.2.0 (3 December), so `npx -y constellate-mcp mcp` gets the current version.
+- [ ] Post in #build-jam early: offer the shared fix memory to every team on day one.
+- [ ] Show it at the Open Mic and get it into the gallery.

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/nkoteskey/Constellate/security/advisories/new
+    about: Report it privately, not in a public issue (SECURITY.md).
+  - name: Autonomi Build Jam
+    url: https://github.com/nkoteskey/Constellate/blob/main/docs/BUILD_JAM.md
+    about: Using Constellate during the Build Jam.
