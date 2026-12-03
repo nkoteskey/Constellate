@@ -22,12 +22,12 @@ describe('public agent skills', () => {
     for (const k of file.skills) {
       expect(['Apache-2.0', 'MIT', 'MIT OR Apache-2.0'], k.name).toContain(k.license);
       expect(SKILL_SOURCES, k.name).toContain(k.source.repo);
-      expect(k.source.url, k.name).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/(tree|blob)\/([0-9a-f]{40}|v\d+\.\d+\.\d+)\//);
+      expect(k.source.url, k.name).toMatch(/^https:\/\/(github\.com\/[^/]+\/[^/]+|gitlab\.com\/[^/]+\/[^/]+\/-)\/(tree|blob)\/([0-9a-f]{40}|v\d+\.\d+\.\d+)\//);
       expect(k.notice, k.name).toMatch(/Changed by Constellate/);
       expect(scrub(k, { level: 'standard' }).ok, k.name).toBe(true);
     }
     for (const f of ['Apache-2.0.txt', 'MIT-x0x.txt', 'MIT-ant-sdk.txt', 'MIT-notion-skills.txt', 'MIT-vercel-deploy.txt', 'MIT-research-loop.txt', 'NOTICE.md']) expect(existsSync(join(SEED, 'LICENSES', f)), f).toBe(true);
-    expect(file.skills.map((k) => k.source.repo)).toEqual(expect.arrayContaining(['saorsa-labs/x0x', 'WithAutonomi/ant-sdk', 'anthropics/skills', 'huggingface/skills', 'openai/skills', 'wrencanfly/research-loop-skills']));
+    expect(file.skills.map((k) => k.source.repo)).toEqual(expect.arrayContaining(['saorsa-labs/x0x', 'autonomi/ant-sdk', 'anthropics/skills', 'huggingface/skills', 'openai/skills', 'wrencanfly/research-loop-skills']));
   });
 
   it('seeds them findable and credited, labels them untested, and never twice', async () => {

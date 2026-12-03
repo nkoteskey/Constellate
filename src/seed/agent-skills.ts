@@ -10,7 +10,7 @@ import { SkillCard } from '../economy/skills.js';
  * They arrive with no test cases (the originals have none), so they're labelled "no tests yet" and can't be
  * trialled until someone adds tests; they can be found and used.
  */
-export const SKILL_SOURCES = ['anthropics/skills', 'huggingface/skills', 'openai/skills', 'saorsa-labs/x0x', 'WithAutonomi/ant-sdk', 'wrencanfly/research-loop-skills'];
+export const SKILL_SOURCES = ['anthropics/skills', 'huggingface/skills', 'openai/skills', 'saorsa-labs/x0x', 'autonomi/ant-sdk', 'wrencanfly/research-loop-skills'];
 
 export interface ImportedSkill {
   name: string; description: string; capabilities: string[]; instructions: string; license: string; notice: string;

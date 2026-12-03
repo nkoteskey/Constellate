@@ -24,7 +24,7 @@ a signed skill record that keeps its credit.
 | Hugging Face | huggingface/skills | 19 (hf CLI, training with TRL, Gradio, ZeroGPU, papers, evals, SageMaker…) | Apache-2.0 |
 | OpenAI | openai/skills | 29 (CI fixes, PR comments, deploys, security reviews, Jupyter, speech, Sentry, Linear…) | Apache-2.0, MIT (Notion and Vercel skills) |
 | Saorsa Labs | saorsa-labs/x0x | x0x: networking for agents (gossip, direct messages, CRDTs, groups) | MIT OR Apache-2.0 |
-| Autonomi | WithAutonomi/ant-sdk | Building apps on the Autonomi network | MIT OR Apache-2.0 |
+| Autonomi | [autonomi/ant-sdk](https://gitlab.com/autonomi/ant-sdk) (GitLab) | Building apps on the Autonomi network | MIT OR Apache-2.0 |
 | Research Loop | wrencanfly/research-loop-skills | 7: a research method (frame, evidence, hypothesize, execute, verify, synthesize, and the loop that routes between them) | MIT |
 
 Also seeded, from `data/seed/x0x-skills.json`: four short how-tos that Constellate wrote from x0x's skill file

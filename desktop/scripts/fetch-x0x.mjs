@@ -7,13 +7,13 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-export const X0X_VERSION = '0.48.1'; // keep in step with desktop/lib/x0x.mjs
+export const X0X_VERSION = '0.59.0'; // keep in step with desktop/lib/x0x.mjs
 const SHA256 = {
-  'linux-x64-gnu': '73f590441126fc69e4d58c3a4a2543fd0d3ffb6936c4d4d2c55b959c6edd72b3',
-  'linux-arm64-gnu': 'abdf2102ffacf569aac758a0a473ff81e4a473d56a88245b7bd71d7684895982',
-  'macos-arm64': '7af0d45ed900956186f19c6f094e3f0c09215d7f02cefcfa0af3a9f3aa4dc051',
-  'macos-x64': '41d49e0b28dec35315a86e22edac8d843c45bd13898a44eef13e4e47b2caf242',
-  'windows-x64': '707433d05d64a9cfdcc146e5a109b326d2b18d96cee61fb8c51f6319632fd761',
+  'linux-x64-gnu': '2e27cf5acb477bfed6101b63875f405ea8d5db64d3a157600e98de6ae622cee8',
+  'linux-arm64-gnu': 'bc38b3425b9d034f30ad51c194d0a49a6b81f6bff2258077ce9d1285fffccc69',
+  'macos-arm64': 'feb303161af3797e9fe7338099cf8198e08b721e3399e8d3c6214b1bb835d3ba',
+  'macos-x64': 'e67a3da0f19fb3d114904703289f1eb7c21e05968e67c035f0d73659b3cd32fe',
+  'windows-x64': '700d6e57919390cbaa030ec348abad42ed459e426b8e27a09937f4a63f546faf',
 };
 
 const host = () => ({ 'linux-x64': 'linux-x64-gnu', 'linux-arm64': 'linux-arm64-gnu', 'darwin-arm64': 'macos-arm64', 'darwin-x64': 'macos-x64', 'win32-x64': 'windows-x64' })[`${process.platform}-${process.arch}`];

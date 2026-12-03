@@ -113,12 +113,12 @@ for (const src of SOURCES) {
 }
 // Autonomi's skill for building apps with ant-sdk (MIT OR Apache-2.0).
 {
-  const { commit } = PINS.autonomi;
+  const { commit, repo, host } = PINS.autonomi; // gitlab.com/autonomi since the WithAutonomi GitHub organisation went away (2026-11-12)
   const [, raw] = front(read(antSkill)); const body = edit(raw, 'autonomi');
-  const url = `https://github.com/WithAutonomi/ant-sdk/blob/${commit}/skill.md`, ins = instructions(body, url);
+  const url = `https://${host}/${repo}/-/blob/${commit}/skill.md`, ins = instructions(body, url);
   add({ name: 'Building apps on the Autonomi network', description: 'Build applications on Autonomi with ant-sdk: the antd daemon, language SDKs, immutable data, pointers, payments and daemon discovery.', capabilities: caps('autonomi', ['ant-sdk', 'antd', 'storage', 'pointers', 'agent-skill']), instructions: ins.text, license: 'MIT OR Apache-2.0',
-    source: { org: 'Autonomi', repo: 'WithAutonomi/ant-sdk', path: 'skill.md', commit, url },
-    notice: `From Autonomi's WithAutonomi/ant-sdk (skill.md at ${commit.slice(0, 12)}), under MIT OR Apache-2.0 (Copyright (c) 2026 Autonomi). Changed by Constellate: a colon after "secret" became a semicolon, so the privacy check does not read the sentence as a credential${ins.shortened ? '; the text was shortened' : ''}.` });
+    source: { org: 'Autonomi', repo, path: 'skill.md', commit, url },
+    notice: `From Autonomi's ${repo} (skill.md at ${commit.slice(0, 12)}), under MIT OR Apache-2.0 (Copyright (c) 2026 Autonomi). Changed by Constellate: a colon after "secret" became a semicolon, so the privacy check does not read the sentence as a credential${ins.shortened ? '; the text was shortened' : ''}.` });
 }
 
 const out = join(ROOT, 'data', 'seed', 'agent-skills.json');
