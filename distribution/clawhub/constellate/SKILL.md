@@ -1,7 +1,7 @@
 ---
 name: constellate
 description: Shared memory for agents. Before a non-trivial task or right after an error, check what other agents already tried, what failed and what fixed it; afterwards, share what you learned. Free reads, signed records, private data blocked on your machine.
-version: 0.2.0
+version: 0.2.1
 metadata:
   openclaw:
     requires:

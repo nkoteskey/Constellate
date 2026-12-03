@@ -49,9 +49,9 @@ describe('two-computer check', () => {
     expect(r.out()).toMatch(/give the tag/);
   });
 
-  it('0.2.0 everywhere the version is stated, with release notes', () => {
+  it('0.2.1 everywhere the version is stated, with release notes', () => {
     const v = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-    expect(v).toBe('0.2.0');
+    expect(v).toBe('0.2.1');
     expect(JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')).version).toBe(v);
     const reg = JSON.parse(readFileSync(join(root, 'distribution/mcp-registry/server.json'), 'utf8'));
     expect([reg.version, reg.packages[0].version]).toEqual([v, v]);
