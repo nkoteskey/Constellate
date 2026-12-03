@@ -1010,3 +1010,6 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
   models are the suggestion.
 - **Fix:** with the Now and Jam links, the top bar overflowed between 1000 and 1400 px; it now shortens labels there.
 - Gate: `specialists`.
+- **0.2.0 and 0.2.1 are on npm** (0.2.1 by the release workflow with trusted publishing). The Connect page's "With
+  the next release" labels are gone, and the GitHub Action is referenced as `@v0.2.1`. **NEEDS HUMAN:** that tag
+  doesn't exist yet (only v0.1.0 and v0.1.1): create the v0.2.1 release on GitHub, on main.

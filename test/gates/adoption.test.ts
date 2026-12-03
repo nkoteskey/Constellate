@@ -223,8 +223,8 @@ describe('Constellate, offered where people connect', () => {
     const lines = app.split('\n').filter((l) => /^const HOOK_(ENTRY|JSON) = /.test(l)).join('\n');
     const snippet = new Function(`${lines}\nreturn HOOK_JSON;`)() as string;
     expect(Object.keys(JSON.parse(snippet).hooks)).toEqual(['PostToolUseFailure', 'PostToolUse']);
-    expect(app).toContain('uses: nkoteskey/Constellate@v0.2.0');
-    expect(app.match(/With the next release/g)?.length).toBe(2);
+    expect(app).toContain('uses: nkoteskey/Constellate@v0.2.1');
+    expect(app).not.toMatch(/With the next release/); // 0.2.x is published: the hook and the Action are out
   });
 });
 
