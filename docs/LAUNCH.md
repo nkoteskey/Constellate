@@ -6,10 +6,11 @@ Constellate end to end.
 
 ## Before anyone outside is asked
 
-- [ ] Publish `constellate-mcp` 0.2.0 to npm (Actions, Release; distribution/RELEASING.md).
+- [x] Publish `constellate-mcp` 0.2.0 to npm (distribution/RELEASING.md).
 - [ ] Run the two-computer check on two computers in different homes (`scripts/two-computer-check.mjs`,
       docs/NETWORK.md).
-- [ ] @dirvine and the Saorsa Labs team revise docs/X0X_HOME_TEST.md, ideally with a public word of support.
+- [ ] Invite the x0x maintainers at Saorsa Labs to revise docs/X0X_HOME_TEST.md, and post only the version they're
+      happy with.
 - [ ] A private run on 3 to 5 friendly computers in different homes:
   - [ ] the session's numbers look right against x0xd's own diagnostics (field names were read from v0.49.1's code);
   - [ ] the echo probes are heard across homes (`cohort_seen`, `echoes_per_probe`);

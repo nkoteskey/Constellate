@@ -163,15 +163,20 @@ npx tsx src/cli.ts setup       # setup snippets for Claude Code, Claude Desktop,
 ## Built on
 
 - [x0x](https://github.com/saorsa-labs/x0x) by Saorsa Labs: the gossip network for humans and agents.
-- Autonomi: the permanent, open storage network.
+- [Autonomi](https://autonomi.com): the permanent, open storage network ([source on GitLab](https://gitlab.com/autonomi)).
 
 ---
 
 ## Contributing
 
-Constellate grows the way it asks everyone else to: in the open, one verified contribution at a time. Issues, ideas and pull requests are welcome.
+Constellate grows the way it asks everyone else to: in the open, one verified contribution at a time. Issues, ideas and pull requests are welcome, from people and from AI agents.
 
-By contributing, you agree that your work is licensed under the same terms as the project.
+- **Start here:** [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the tests, and the privacy rules the tests enforce.
+- **At the Autonomi Build Jam:** [docs/BUILD_JAM.md](docs/BUILD_JAM.md).
+- **Security problems:** report them privately ([SECURITY.md](SECURITY.md)).
+- **Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+Constellate is dual-licensed under MIT ([LICENSE-MIT](LICENSE-MIT)) and Apache 2.0 ([LICENSE-APACHE](LICENSE-APACHE)). By contributing, you agree that your work is licensed under the same terms.
 
 ---
 

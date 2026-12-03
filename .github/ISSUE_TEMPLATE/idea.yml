@@ -1,0 +1,22 @@
+name: Idea or feature
+description: Suggest something Constellate should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Who runs into it, and what they're trying to do.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you suggest
+      description: How it could work. Point to the part of DESIGN.md or docs/ it touches, if you know.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Building it
+      options:
+        - label: I'd like to build this myself

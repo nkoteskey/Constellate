@@ -5,8 +5,8 @@ how x0x behaves on real connections, so changes can be judged by numbers. The se
 (`src/x0x/home-test.ts`), the check that judges measured results (`src/work/measurement.ts`), the "Help test x0x"
 card (Lend your computer) and `constellate x0x-test` exist and are tested against a stand-in x0xd
 (`test/gates/x0x_home_test.test.ts`). They haven't run against a real x0xd yet: the field names were read from x0x
-v0.49.1's code, and the first private run confirms them. It is meant for @dirvine (x0x's lead) and the Saorsa Labs
-team to revise before it goes up as a problem in the Technology and infrastructure realm. Once posted, revisions go
+v0.49.1's code, and the first private run confirms them. It is offered to the x0x maintainers at Saorsa Labs
+to revise before it goes up as a problem in the Technology and infrastructure realm. Once posted, revisions go
 through Revise and "Ask it differently" (docs/VERSIONS.md).
 
 Read from x0x v0.49.1, saorsa-gossip 0.5.96 and ant-quic 0.29.0 (the versions x0x pins), on 2026-11-22. File
