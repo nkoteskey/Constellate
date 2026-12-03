@@ -418,7 +418,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     }
     const { readFileSync } = await import('node:fs');
     const content = readFileSync(new URL('./public/constitution.md', import.meta.url), 'utf8');
-    return { source: 'bundled', version: 'as shipped with x0x 0.48.1', status: null, content };
+    return { source: 'bundled', version: 'as shipped with x0x 0.59.0', status: null, content };
   });
 
   // "Have your agent work on it": what's possible on this computer for a problem, and Claude Code runs.

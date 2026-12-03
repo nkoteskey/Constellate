@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/saorsa-labs/x0x/blob/main/SKILL.md",
-  "version": "0.48.1",
+  "version": "0.59.0",
   "licence": "MIT OR Apache-2.0",
   "note": "Wrapped from x0x's public skill file, with attribution. Each skill keeps the upstream wording's facts and links to the source; tests check the key fact with the exact verifier.",
   "skills": [

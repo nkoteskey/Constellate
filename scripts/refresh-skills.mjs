@@ -19,10 +19,10 @@ const summaryFile = arg('--summary');
 const pinsFile = join(ROOT, 'data', 'seed', 'skill-sources.json');
 const skillsFile = join(ROOT, 'data', 'seed', 'agent-skills.json');
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const url = (repo) => `https://github.com/${repo}.git`;
+const url = (repo, host = 'github.com') => `https://${host}/${repo}.git`;
 
 /** The newest commit on a repository's default branch. */
-const head = (repo) => git('ls-remote', url(repo), 'HEAD').split(/\s+/)[0];
+const head = (repo, host) => git('ls-remote', url(repo, host), 'HEAD').split(/\s+/)[0];
 /** The newest release tag (vX.Y.Z, no pre-releases). */
 function newestTag(repo) {
   const tags = git('ls-remote', '--tags', '--refs', url(repo)).split('\n').map((l) => l.split('refs/tags/')[1]).filter((t) => /^v\d+\.\d+\.\d+$/.test(t ?? ''));
@@ -42,7 +42,7 @@ const skillsBefore = byRepo(skillsFile);
 
 for (const s of pins.repos) s.commit = head(s.repo);
 pins.x0x.tag = newestTag(pins.x0x.repo) ?? pins.x0x.tag;
-pins.autonomi.commit = head(pins.autonomi.repo);
+pins.autonomi.commit = head(pins.autonomi.repo, pins.autonomi.host);
 writeFileSync(pinsFile, JSON.stringify(pins, null, 2) + '\n');
 
 // Fetch each source at its pin.
@@ -57,7 +57,7 @@ for (const s of pins.repos) {
 }
 const x0xFile = join(work, 'x0x-SKILL.md'), antFile = join(work, 'ant-skill.md');
 await download(`https://raw.githubusercontent.com/${pins.x0x.repo}/${pins.x0x.tag}/${pins.x0x.path}`, x0xFile);
-await download(`https://raw.githubusercontent.com/${pins.autonomi.repo}/${pins.autonomi.commit}/${pins.autonomi.path}`, antFile);
+await download(`https://${pins.autonomi.host}/${pins.autonomi.repo}/-/raw/${pins.autonomi.commit}/${pins.autonomi.path}`, antFile); // GitLab
 const importLog = execFileSync(process.execPath, [join(ROOT, 'scripts', 'import-skills.mjs'), work, x0xFile, antFile], { encoding: 'utf8' });
 
 // What moved.
