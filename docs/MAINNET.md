@@ -23,10 +23,13 @@ constellate keys set stripe-webhook   # whsec_… from the webhook below
 
 1. In the Stripe Dashboard, create an API key (test mode first).
 2. Get webhooks to the hub, one of two ways:
-   - **A public hub:** add a webhook endpoint
-     `https://<your hub>/api/funds/stripe/webhook` for the events
+   - **A public address for the webhook alone:** add a webhook endpoint
+     `https://<public address>/api/funds/stripe/webhook` for the events
      `checkout.session.completed` and `checkout.session.async_payment_succeeded`,
-     and copy its signing secret.
+     and copy its signing secret. Only routes that prove themselves (this
+     webhook, by Stripe's signature) answer from a public address; the app's
+     pages, changes and checkout serve this computer only (section 4), so this
+     is not a hub where other people top up by card.
    - **A hub on your own computer** (no public address): the Stripe CLI
      forwards events to it. It listens in a sandbox (test mode) by default
      ([docs.stripe.com/cli/listen](https://docs.stripe.com/cli/listen)):
@@ -41,13 +44,13 @@ constellate keys set stripe-webhook   # whsec_… from the webhook below
      the one for the mode you run in. Live card payments (`--live`) are paused
      with the rest of this section. Payments made while the CLI isn't running
      aren't forwarded; Stripe's Dashboard can resend them.
-3. Store both keys as above, and set `CONSTELLATE_PUBLIC_URL=https://<your hub>`
-   (or `http://127.0.0.1:4747` on your own computer) so Stripe returns people
-   to the right page.
+3. Store both keys as above, and set `CONSTELLATE_PUBLIC_URL=http://127.0.0.1:4747`
+   so Stripe returns you to this computer's page.
 
-People then choose **Add $5 / $20 / $50 → Card** on their Me page. They are
-credited when Stripe's signed webhook says the payment succeeded, and only once
-per payment, even if Stripe sends the webhook again. Stripe can't currently turn
+The owner, on this computer, then chooses **Add $5 / $20 / $50 → Card** on the
+Me page (checkout is owner-only, section 4). The credit is added when Stripe's
+signed webhook says the payment succeeded, and only once per payment, even if
+Stripe sends the webhook again. Stripe can't currently turn
 a card payment into USDC on-chain, so card top-ups become credit here, and
 payouts happen in USDC (below).
 
@@ -125,13 +128,21 @@ command reads it** (`serve`, `autonomi status`, `library run` and the rest), so
 they all see the same archive and caps; `serve` prints which lines it applied,
 kept and refused when it starts, the others only what they refused.
 
-The app's own page (`http://127.0.0.1:4747`) accepts changes only from itself:
-every change (POST) must name this computer and port as its `Host`, carry no
-`Origin` or this page's own, and send JSON. Another website open in the same
-browser, or a DNS name pointed at 127.0.0.1, gets `403`. Owner-only actions
-(approving the wallet, card checkout, payouts) also require a visitor on this
-computer under a local host name, so a tunnel or proxy to the port doesn't make
-its visitors the owner.
+The app's own page (`http://127.0.0.1:4747`) serves this computer only, and its
+change routes accept changes only from itself: every change (POST) must name
+this computer and port as its `Host`, carry no `Origin` or this page's own, and
+send JSON. Another website open in the same browser, or a DNS name pointed at
+127.0.0.1, gets `403`. The only routes that answer callers from elsewhere are
+the ones that prove themselves (the Stripe webhook's signature, x402
+sponsoring's payment). Owner-only actions (approving the wallet, card checkout,
+payouts) also require a visitor on this computer under a local host name.
+
+**Never point a tunnel or reverse proxy that rewrites `Host` at this port.** The
+app tells the owner from everyone else by the connection and the `Host` it
+names: a tunnel or proxy that passes the public `Host` through gets `403` on
+every change, but one that rewrites `Host` to `127.0.0.1` or `localhost` (some
+do by default) makes every visitor look like the owner, able to approve the
+wallet and spend from it.
 
 ## 5. Autonomi permanent storage (mainnet)
 
@@ -166,7 +177,7 @@ gossip and is checked against this computer's own keys when it's read.
    prices an upload for free. Then `constellate autonomi approve` lets antd
    spend the tokens; it refuses unless antd is on Autonomi mainnet.
 
-People can also top up this wallet themselves from the page ("Top up storage",
+You can also top up this wallet from the page on this computer ("Top up storage",
 docs/STORAGE.md): USDC on Base becomes ANT and a little ETH. If they hold no
 USDC, "Buy it with your Coinbase account" opens Coinbase Onramp. That needs
 `constellate keys set cdp` here and a Coinbase account for the buyer (guest
@@ -190,14 +201,19 @@ What happens on every upload:
   lock file beside it keeps two processes from both passing a cap. They start
   again at midnight UTC.
 - After paying, it is read back and compared byte for byte before it counts as
-  stored. A paid upload is never retried automatically.
+  stored. A paid upload is never retried automatically, except the index: one
+  that fails, even after paying, stays pending and is written (and paid for)
+  again at the next library run or when the hub closes, because nothing it
+  names can be found until it is.
 - Published records are **not** uploaded one by one: they travel by gossip, and
   go up in bundles (the daily library, self-store). Named pointers live in one
   index, written at most every 10 minutes and only when something changed. The
   daily library writes its index straight away, before its records count as
-  archived, and closing the hub writes a pending change. If a cap stops the
-  library after its bundle is paid (at the manifest or the index), the next run
-  finishes that upload instead of bundling and paying for it again.
+  archived, and closing the hub writes a pending change. If a cap or a failed
+  upload stops the library after its bundle is paid (at the manifest or the
+  index), the next run finishes that upload instead of bundling and paying for
+  it again, and its records count as archived only once a written index this
+  computer trusts names the new manifest.
 - **Start with the same identity.** The index is trusted only when signed by a
   key this computer has used for it; those keys and the newest index address
   are kept in `autonomi-index.json` in the Constellate home folder, so a start
@@ -269,6 +285,14 @@ only used with `CONSTELLATE_PAYMENTS=live`.
 
 Without a facilitator, storing for others and paying thanks are refused; nothing
 else changes.
+
+A sale that may have been paid but wasn't stored is written to
+`market-unstored.jsonl` in this computer's Constellate folder, one line each
+(time, the buyer's agent, the paying wallet, amount, authorization nonce,
+transaction, size and why): an upload that failed after the payment settled
+(`paid_not_stored`, there is no automatic refund), or a settle whose answer
+never came (`settle_unknown`: check on Base whether that authorization was
+used). Check it and settle up with those buyers yourself.
 
 ## 7. Play, test and live money
 

@@ -165,11 +165,14 @@ USDC on Base, so they never touch ANT (`src/economy/storage-market.ts`):
 - **The seller** checks the bundle is the one priced and the payment (the
   signature here, then its facilitator), checks for free that the upload fits
   its daily caps, settles the payment, and only then pays for the upload. A
-  payment that doesn't settle means nothing is stored; an upload that fails
-  after settling is reported as paid but not stored (there is no automatic
-  refund). The fit check reserves nothing, so another upload running at the
-  same moment can still use up the cap between the check and the upload; that
-  case is also reported as paid but not stored.
+  payment the facilitator says didn't settle means nothing is stored; a settle
+  whose answer never came (a timeout) is reported as unknown, to check on Base,
+  and nothing is stored; an upload that fails after settling is reported as
+  paid but not stored (there is no automatic refund). The fit check reserves
+  nothing, so another upload running at the same moment can still use up the
+  cap between the check and the upload; that case is also reported as paid but
+  not stored. The seller keeps a local list of both kinds
+  (`market-unstored.jsonl`, docs/MAINNET.md section 6) to settle up from.
 - **The receipt** names who stored it, the payment transaction, and whether this
   computer could read the bundle back from Autonomi (`verified`).
 - **Said plainly:** the buyer signs before the upload, so a dishonest seller

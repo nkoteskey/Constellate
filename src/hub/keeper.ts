@@ -122,6 +122,9 @@ export class Keeper {
     // The pointer is only reachable once the index naming it is written: write it now (paid archives batch index
     // writes), before these records are marked archived, so an early exit can't leave them marked but unreachable.
     await this.hub.archive.flush?.();
+    // Only once an index a fresh computer would trust names this manifest. A flush that had nothing to write (an
+    // earlier index upload failed after paying) doesn't count: the pending bundle waits for the next run.
+    if (this.hub.archive.indexed && !this.hub.archive.indexed(LIBRARY_POINTER, pend.manifest!)) throw new Error(`library: the index naming the manifest ${pend.manifest} isn't written yet; nothing is marked archived, and the next run writes it`);
     const was = this.state();
     this.save({ archived: [...was.archived, ...pend.ids], bundles: { ...was.bundles, ...Object.fromEntries(pend.ids.map((id) => [id, pend.bundle])) } });
     const addr = pend.bundle, records = pend.ids.length;

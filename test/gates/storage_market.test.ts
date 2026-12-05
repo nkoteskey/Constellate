@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -8,6 +8,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { Hub } from '../../src/hub/hub.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { LocalArchive } from '../../src/store/archive.js';
+import { unstoredFile } from '../../src/economy/storage-market.js';
 import { addressFromPublicKey } from '../../src/economy/evm.js';
 import { Facilitator, digest, paymentProblem, recoverAuthorizer, requirements, signAuthorization, authorization, type PaymentPayload } from '../../src/economy/x402-base.js';
 import { cdpJwt, onrampUrl, parseCdpKey } from '../../src/economy/onramp.js';
@@ -25,12 +26,13 @@ const ctx = { task: 'a task', domain: ['ci'], environment: 'node 22' };
 const failure = (i: number) => ({ kind: 'failure' as const, context: ctx, body: { approach: `approach ${i}`, outcome: 'error', error_summary: `broke ${i}`, confidence: 0.6 } });
 
 /** A stand-in x402 facilitator that records what it was asked. */
-function fakeFacilitator(opts: { valid?: boolean; settle?: boolean } = {}) {
+function fakeFacilitator(opts: { valid?: boolean; settle?: boolean; settleTimesOut?: boolean } = {}) {
   const calls: { path: string; body: any }[] = [];
   const f = (async (url: string, init: { body: string }) => {
     const path = new URL(url).pathname;
     calls.push({ path, body: JSON.parse(init.body) });
     if (path === '/verify') return new Response(JSON.stringify({ isValid: opts.valid ?? true, invalidReason: opts.valid === false ? 'insufficient_funds' : undefined }), { status: 200 });
+    if (opts.settleTimesOut) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
     return new Response(JSON.stringify({ success: opts.settle ?? true, transaction: '0x' + 'cd'.repeat(32), network: 'base' }), { status: 200 });
   }) as unknown as typeof fetch;
   return { fac: new Facilitator('https://facilitator.example', f), calls };
@@ -104,8 +106,9 @@ describe('storing for others', () => {
 
 describe('storing for others: the buyer pays before the seller pays for the upload', () => {
   /** A seller whose archive counts its uploads and can say a bundle doesn't fit today's caps or fail to upload. */
-  async function market(facOpts: { settle?: boolean }, archiveOpts: { fits?: boolean; putFails?: boolean } = {}) {
+  async function market(facOpts: { settle?: boolean; settleTimesOut?: boolean }, archiveOpts: { fits?: boolean; putFails?: boolean } = {}) {
     const home = mkdtempSync(join(tmpdir(), 'market-order-'));
+    process.env.CONSTELLATE_HOME = home; // where the unstored-sales list goes
     const shared = new LocalArchive(join(home, 'autonomi'));
     const puts: string[] = []; let armed = false; // failures start once the buyer pays
     const sellerArchive = Object.assign(Object.create(shared), {
@@ -124,14 +127,23 @@ describe('storing for others: the buyer pays before the seller pays for the uplo
     const q = await buyer.selfStore.marketQuote(seller.node.agentId, payer);
     puts.length = 0; armed = true; // count only what the payment leads to
     const pay = () => buyer.selfStore.marketPay(q.id, signAuthorization(q.typed_data.message, sk));
-    return { pay, calls, puts };
+    return { pay, calls, puts, payer };
   }
+  const unstored = () => (existsSync(unstoredFile()) ? readFileSync(unstoredFile(), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 
   it('a payment that doesn’t settle: nothing is uploaded, nothing paid for storage', async () => {
     const m = await market({ settle: false });
     await expect(m.pay()).rejects.toThrow(/the payment didn’t settle.*nothing was stored/);
     expect(m.calls.map((c) => c.path)).toEqual(['/verify', '/settle']);
     expect(m.puts).toEqual([]);
+    expect(unstored()).toEqual([]);
+  });
+
+  it('a settle that times out is unknown, not “didn’t settle”: nothing is uploaded, and the sale is noted to check', async () => {
+    const m = await market({ settleTimesOut: true });
+    await expect(m.pay()).rejects.toThrow(/outcome is unknown.*check on Base whether the authorization with nonce 0x[0-9a-f]{64}.*nothing was stored/);
+    expect(m.puts).toEqual([]);
+    expect(unstored()).toEqual([expect.objectContaining({ status: 'settle_unknown', payer: m.payer, transaction: '', bytes: expect.any(Number), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })]);
   });
 
   it('an upload that wouldn’t fit today’s caps: refused before the payment settles', async () => {
@@ -146,6 +158,11 @@ describe('storing for others: the buyer pays before the seller pays for the uplo
     await expect(m.pay()).rejects.toThrow(/paid \(transaction 0x(cd){32}\) but not stored: antd went away/);
     expect(m.calls.map((c) => c.path)).toEqual(['/verify', '/settle']);
     expect(m.puts).toEqual(['put']);
+    // Written down on the storing computer, so its owner can settle up with the buyer.
+    const [sale] = unstored();
+    expect(sale).toMatchObject({ status: 'paid_not_stored', transaction: '0x' + 'cd'.repeat(32), payer: m.payer, reason: 'antd went away' });
+    expect(sale.bytes).toBeGreaterThan(0);
+    expect(Date.parse(sale.at)).not.toBeNaN();
   });
 });
 

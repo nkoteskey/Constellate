@@ -103,12 +103,30 @@ export function networkProblem(health: Record<string, unknown> | null | undefine
   return null;
 }
 
+/**
+ * Remove a ledger lock left by a process that died. One waiter at a time holds `<lock>.takeover` (created exclusively)
+ * and checks again, holding it, that the lock is still stale before removing it; so two waiters that both saw it stale
+ * can't both take over, and one can't remove the lock the other has just taken. False when another waiter is taking
+ * over. A takeover file left by a crash mid-takeover is not removed automatically: payments wait, then refuse, naming it.
+ */
+function clearStaleLock(lock: string): boolean {
+  let fd: number;
+  try { fd = openSync(`${lock}.takeover`, 'wx'); } catch { return false; }
+  try {
+    const st = statSync(lock, { throwIfNoEntry: false });
+    if (st && Date.now() - st.mtimeMs > 30_000) unlinkSync(lock);
+    return true;
+  } finally { closeSync(fd); try { unlinkSync(`${lock}.takeover`); } catch { /* already gone */ } }
+}
+
 export class AutonomiArchive implements Archive {
   /** Paid: records go up in bundles (the library, self-store), never one upload per published record. */
   readonly eachRecord = false;
   private readonly url: string;
   private index: Record<string, string> | null = null;
   private dirty = false;
+  /** The pointers in the newest trusted index this process has read or written: what a fresh computer would find. */
+  private written: Record<string, string> | null = null;
   private timer?: NodeJS.Timeout;
   private day = '';
   private spentToday = 0n;
@@ -217,8 +235,8 @@ export class AutonomiArchive implements Archive {
 
   /**
    * Run `fn` holding the ledger's lock file (created exclusively), so two processes on this computer never read the
-   * same total and both pay. A lock left by a process that died is taken over after 30 seconds; if the lock can't be
-   * had, nothing is paid.
+   * same total and both pay. A lock left by a process that died is taken over after 30 seconds (`clearStaleLock`); if
+   * the lock can't be had, nothing is paid.
    */
   private withLedgerLock<T>(fn: () => T): T {
     const f = this.o.ledgerFile;
@@ -231,8 +249,8 @@ export class AutonomiArchive implements Archive {
       try { fd = openSync(lock, 'wx'); }
       catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw new BudgetRefused(`autonomi: couldn't lock the spending ledger (${(e as Error).message}); nothing was paid`);
-        try { if (Date.now() - statSync(lock).mtimeMs > 30_000) { unlinkSync(lock); continue; } } catch { continue; }
-        if (i >= 300) throw new BudgetRefused(`autonomi: the spending ledger is locked by another process (${lock}); nothing was paid`);
+        try { if (Date.now() - statSync(lock).mtimeMs > 30_000 && clearStaleLock(lock)) continue; } catch { continue; }
+        if (i >= 300) throw new BudgetRefused(`autonomi: the spending ledger is locked by another process (${lock}${existsSync(`${lock}.takeover`) ? `, or ${lock}.takeover` : ''}); nothing was paid`);
         Atomics.wait(nap, 0, 0, 10);
       }
     }
@@ -341,6 +359,7 @@ export class AutonomiArchive implements Archive {
     const raw = at ? await this.get(at.address) : null;
     if (at && !raw) throw new Error(`autonomi: the index at ${at.address} couldn't be read; not starting a new one over it`);
     this.index = raw ? (JSON.parse(Buffer.from(raw).toString('utf8')) as { pointers: Record<string, string> }).pointers : {};
+    this.written = { ...this.index };
     this.noteIndex(at);
     return this.index;
   }
@@ -349,31 +368,37 @@ export class AutonomiArchive implements Archive {
 
   async setPointer(name: string, address: string) {
     const ix = await this.loadIndex();
-    if (ix[name] === address) return;
+    // Unchanged and already in a written index: nothing to do. Unchanged but not yet written (an index upload that
+    // failed after paying): it still has to be written.
+    if (ix[name] === address && this.written?.[name] === address) return;
     ix[name] = address;
     this.dirty = true;
     if (!this.timer) { this.timer = setTimeout(() => { this.timer = undefined; void this.flush().catch((e) => console.error(String(e))); }, this.o.flushEveryMs ?? 10 * 60_000); this.timer.unref?.(); }
   }
 
-  /** Upload the index (paid, in batches, never retried automatically) and sign the record that points at it. */
+  /**
+   * Upload the index (paid, in batches) and sign the record that points at it. On any failure, before or after paying,
+   * the change stays pending: the next flush (the next library run, shutting down, or the next batch) writes it, and
+   * nothing that depends on it counts as stored until then (`indexed`).
+   */
   async flush() {
     if (!this.dirty || !this.index) return null;
     if (!this.records) throw new Error('autonomi: the index record isn\'t wired to a hub yet');
+    const pointers = { ...this.index };
     this.dirty = false;
     let addr: string;
-    try { addr = await this.put(new TextEncoder().encode(JSON.stringify({ v: 1, app: 'constellate', pointers: this.index }))); }
-    catch (e) {
-      // Refused before paying (a cap, or not mainnet): keep the change for the next flush. A failure after paying is
-      // not retried automatically.
-      if (e instanceof BudgetRefused || /nothing was paid/.test((e as Error).message)) this.dirty = true;
-      throw e;
-    }
-    await this.records.publish(addr);
+    try {
+      addr = await this.put(new TextEncoder().encode(JSON.stringify({ v: 1, app: 'constellate', pointers })));
+      await this.records.publish(addr);
+    } catch (e) { this.dirty = true; throw e; }
     const now = this.records.latest(this.indexSigners());
-    if (now?.address === addr) this.noteIndex(now);
+    if (now?.address === addr) { this.noteIndex(now); this.written = pointers; }
     this.log.push({ at: new Date().toISOString(), what: `index → ${addr}`, atto: '0' });
     return addr;
   }
+
+  /** Whether the newest trusted index this process has read or written names `address` under `name`. */
+  indexed(name: string, address: string) { return this.written?.[name] === address; }
 
   /** Write a pending index change now, not at the next batch (the library's daily upload, and shutting down). */
   async close() {

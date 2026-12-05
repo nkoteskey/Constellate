@@ -14,6 +14,8 @@ export interface Archive {
   getPointer(name: string): Promise<string | null>;
   /** Write pointer changes held for a batch now (a paid archive batches them); before shutting down. */
   flush?(): Promise<unknown>;
+  /** Whether a written index names `address` under `name`, so a fresh computer finds it (a paid archive). */
+  indexed?(name: string, address: string): boolean;
   /** Free: whether `bytes` fits in what is left of today's spending caps (a paid archive); nothing reserved or paid. */
   fits?(bytes: Uint8Array): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Storage cost estimate in the archive's smallest unit, for budgets and receipts. */

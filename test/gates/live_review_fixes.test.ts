@@ -3,12 +3,14 @@ import { createServer, request, type Server } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AutonomiArchive, BudgetRefused } from '../../src/store/autonomi.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { Hub } from '../../src/hub/hub.js';
+import { LIBRARY_POINTER } from '../../src/hub/keeper.js';
+import { decodeCanonical } from '../../src/core/canonical.js';
 import { RecordStore } from '../../src/store/records.js';
 import { WebServer, fromThisComputer } from '../../src/web/server.js';
 import { registerAppRoutes } from '../../src/web/app.js';
@@ -30,7 +32,7 @@ const MAINNET = { status: 'ok', network: 'default', version: '0.11.0', evm_netwo
 const GAS = '1000000000000000';
 
 /** A stand-in antd (v0.11 shapes) that records every call. */
-async function antd(o: { health?: Record<string, unknown>; quote?: (bytes: number) => Record<string, unknown> } = {}) {
+async function antd(o: { health?: Record<string, unknown>; quote?: (bytes: number) => Record<string, unknown>; failPaid?: number[] } = {}) {
   const chunks = new Map<string, string>(); const paid: string[] = []; const calls: string[] = [];
   const s = createServer(async (req, res) => {
     const c: Buffer[] = []; for await (const x of req) c.push(x as Buffer);
@@ -40,7 +42,12 @@ async function antd(o: { health?: Record<string, unknown>; quote?: (bytes: numbe
     const send = (code: number, out: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(out)); };
     if (m === 'GET' && p === '/health') return send(200, { ...MAINNET, ...o.health });
     if (m === 'POST' && p === '/v1/data/cost') { const n = Buffer.from(b.data, 'base64').length; return send(200, o.quote ? o.quote(n) : { cost: String(n * 10), estimated_gas_cost_wei: '1000', payment_mode: 'single' }); }
-    if (m === 'POST' && p === '/v1/data/public') { const a = createHmac('sha256', 'k').update(b.data).digest('hex'); chunks.set(a, b.data); paid.push('data'); return send(200, { address: a }); }
+    if (m === 'POST' && p === '/v1/data/public') {
+      const a = createHmac('sha256', 'k').update(b.data).digest('hex'); chunks.set(a, b.data); paid.push('data');
+      // Paid, then the answer is lost (a 5xx after payment).
+      if (o.failPaid?.includes(paid.length)) return send(500, { error: 'upload failed after payment' });
+      return send(200, { address: a });
+    }
     if (m === 'POST' && p.startsWith('/v1/wallet/approve')) { paid.push('approve'); return send(200, { approved: true }); }
     const g = p.match(/^\/v1\/data\/public\/([0-9a-f]{64})$/);
     if (m === 'GET' && g) return chunks.has(g[1]) ? send(200, { data: chunks.get(g[1]) }) : send(400, { error: 'not found' });
@@ -104,6 +111,38 @@ describe('the library index is written before records count as archived', () => 
       expect(await next.keeper.run()).toMatchObject({ uploaded: false });
       const only = new RecordStore(); only.add(indexRecords(store).at(-1)!.rec);
       expect(await new Hub({ signer, store: only, archive: archiveAt(a.url), preview: false }).keeper.restore()).toMatchObject({ bundles: 1, added: 2 });
+    } finally { delete process.env.CONSTELLATE_HOME; }
+  });
+
+  it('an index upload that fails after paying: a same-process retry writes it before anything counts as archived', async () => {
+    const home = tmp('keeper-5xx-');
+    process.env.CONSTELLATE_HOME = home;
+    try {
+      const a = await antd({ failPaid: [3] }); // bundle, manifest, then the index is paid for and answers 500
+      const signer = LocalSigner.generate(), store = new RecordStore();
+      const keeper = new Hub({ signer, store, archive: archiveAt(a.url), preview: false });
+      const author = new Hub({ signer: LocalSigner.generate(), preview: false }), friend = new Hub({ signer: LocalSigner.generate(), preview: false });
+      const { record } = await author.node.submit(failure(1), { publish: true });
+      keeper.node.ingest(record); friend.node.ingest(record);
+      keeper.node.ingest((await friend.confirm(record.id, { note: 'same here' }, { publish: true })).record);
+      await expect(keeper.keeper.run()).rejects.toThrow(/autonomi 500/);
+      expect(a.paid).toEqual(['data', 'data', 'data']);
+      expect(keeper.keeper.hasArchived()).toBe(false);
+      expect(indexRecords(store)).toHaveLength(0);
+      // Same process, same archive: the index is paid for again and written; only then are the records archived.
+      expect(await keeper.keeper.run()).toMatchObject({ uploaded: true, records: 2 });
+      expect(a.paid).toEqual(['data', 'data', 'data', 'data']);
+      expect(keeper.keeper.hasArchived()).toBe(true);
+      const ix = indexRecords(store);
+      expect(ix).toHaveLength(1);
+      expect(JSON.parse(readFileSync(join(home, 'library.json'), 'utf8')).pending).toBeUndefined();
+      const pointers = JSON.parse(Buffer.from((await archiveAt(a.url).get((ix[0].rec.body as { address: string }).address))!).toString('utf8')).pointers;
+      const named = pointers[LIBRARY_POINTER] as string;
+      expect(decodeCanonical<{ app: string; bundles: unknown[] }>((await archiveAt(a.url).get(named))!)).toMatchObject({ app: 'constellate-library', bundles: [{ count: 2 }] });
+      expect(await keeper.keeper.run()).toMatchObject({ uploaded: false });
+      // A fresh computer with only that index record restores both records.
+      const only = new RecordStore(); only.add(ix[0].rec);
+      expect(await new Hub({ signer, store: only, archive: archiveAt(a.url), preview: false }).keeper.restore()).toMatchObject({ bundles: 1, added: 2, refused: 0 });
     } finally { delete process.env.CONSTELLATE_HOME; }
   });
 
@@ -182,6 +221,23 @@ describe('the daily caps never fail open', () => {
     await archiveAt(a.url, { ledgerFile }).put(new Uint8Array(10));
     expect(a.paid).toEqual(['data']);
     expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toMatchObject({ atto: '100', gas_wei: '1500' }); // gas reserved with its margin
+  }, 20_000);
+
+  it('only one waiter takes over a stale lock: while another holds the takeover, the stale lock stays and nothing is paid', async () => {
+    const a = await antd();
+    const ledgerFile = join(tmp('ledger-race-'), 'autonomi-spend.json');
+    const old = new Date(Date.now() - 60_000);
+    writeFileSync(`${ledgerFile}.lock`, ''); utimesSync(`${ledgerFile}.lock`, old, old);
+    writeFileSync(`${ledgerFile}.lock.takeover`, ''); // another waiter is mid-takeover
+    await expect(archiveAt(a.url, { ledgerFile }).put(new Uint8Array(10))).rejects.toThrow(/locked by another process.*\.takeover.*nothing was paid/);
+    expect(existsSync(`${ledgerFile}.lock`)).toBe(true);
+    expect(a.paid).toEqual([]);
+    // That waiter finishes (its takeover file goes): the stale lock is taken over once, and the ledger counts the upload.
+    unlinkSync(`${ledgerFile}.lock.takeover`);
+    await archiveAt(a.url, { ledgerFile }).put(new Uint8Array(10));
+    expect(a.paid).toEqual(['data']);
+    expect(existsSync(`${ledgerFile}.lock`)).toBe(false);
+    expect(existsSync(`${ledgerFile}.lock.takeover`)).toBe(false);
   }, 20_000);
 });
 
