@@ -195,7 +195,9 @@ What happens on every upload:
   go up in bundles (the daily library, self-store). Named pointers live in one
   index, written at most every 10 minutes and only when something changed. The
   daily library writes its index straight away, before its records count as
-  archived, and closing the hub writes a pending change.
+  archived, and closing the hub writes a pending change. If a cap stops the
+  library after its bundle is paid (at the manifest or the index), the next run
+  finishes that upload instead of bundling and paying for it again.
 - **Start with the same identity.** The index is trusted only when signed by a
   key this computer has used for it; those keys and the newest index address
   are kept in `autonomi-index.json` in the Constellate home folder, so a start
@@ -236,7 +238,8 @@ What uses those uploads:
 
 When a cap is reached, the rest wait until the next day: the upload is refused
 with "nothing was paid", and a pending index change is kept for the next flush.
-Raise the gas cap if 8 a day is too few.
+8 a day is tight: the library takes 3 and cluster summaries up to 4, so at
+0.002 ETH a busy day runs out. 0.003 ETH of gas a day allows 13.
 
 **Merkle payment** pays for a batch of chunks in one transaction, quoted at a
 third of the gas (0.00005 ETH, 26 uploads a day under the same cap with the

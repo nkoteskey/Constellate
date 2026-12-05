@@ -14,6 +14,9 @@ import { WebServer, fromThisComputer } from '../../src/web/server.js';
 import { registerAppRoutes } from '../../src/web/app.js';
 import { registerFundingRoutes } from '../../src/economy/funding-routes.js';
 import { CreditLedger } from '../../src/economy/credits.js';
+import { registerEconomyRoutes } from '../../src/economy/routes.js';
+import { TestnetLedger } from '../../src/economy/rail.js';
+import { fundingConfig } from '../../src/economy/funding.js';
 
 /**
  * Before real money (docs/MAINNET.md): the library's index is never lost or rolled back, changes reach this computer's
@@ -73,6 +76,34 @@ describe('the library index is written before records count as archived', () => 
       const only = new RecordStore(); only.add(indexRecords(store)[0].rec);
       const fresh = new Hub({ signer, store: only, archive: archiveAt(a.url), preview: false });
       expect(await fresh.keeper.restore()).toMatchObject({ bundles: 1, added: 2, refused: 0 });
+    } finally { delete process.env.CONSTELLATE_HOME; }
+  });
+
+  it('a cap that refuses the index after the bundle is paid: the next run finishes it and never pays for the bundle again', async () => {
+    const home = tmp('keeper-cap-');
+    process.env.CONSTELLATE_HOME = home;
+    try {
+      const a = await antd();
+      const signer = LocalSigner.generate(), store = new RecordStore();
+      // The stand-in quotes 1000 wei of gas, reserved as 1500: 3000 a day pays for the bundle and the manifest only.
+      const keeper = new Hub({ signer, store, archive: archiveAt(a.url, { dailyGasCapWei: '3000' }), preview: false });
+      const author = new Hub({ signer: LocalSigner.generate(), preview: false }), friend = new Hub({ signer: LocalSigner.generate(), preview: false });
+      const { record } = await author.node.submit(failure(1), { publish: true });
+      keeper.node.ingest(record); friend.node.ingest(record);
+      keeper.node.ingest((await friend.confirm(record.id, { note: 'same here' }, { publish: true })).record);
+      await expect(keeper.keeper.run()).rejects.toThrow(/gas budget.*nothing was paid/);
+      expect(a.paid).toEqual(['data', 'data']);
+      expect(keeper.keeper.hasArchived()).toBe(false);
+      // Same day, same process: refused again before paying anything.
+      await expect(keeper.keeper.run()).rejects.toThrow(/gas budget/);
+      expect(a.paid).toEqual(['data', 'data']);
+      // Next start with room (a new day): only the index is paid for; the bundle and manifest aren't bought twice.
+      const next = new Hub({ signer, store, archive: archiveAt(a.url), preview: false });
+      expect(await next.keeper.run()).toMatchObject({ uploaded: true, records: 2 });
+      expect(a.paid).toEqual(['data', 'data', 'data']);
+      expect(await next.keeper.run()).toMatchObject({ uploaded: false });
+      const only = new RecordStore(); only.add(indexRecords(store).at(-1)!.rec);
+      expect(await new Hub({ signer, store: only, archive: archiveAt(a.url), preview: false }).keeper.restore()).toMatchObject({ bundles: 1, added: 2 });
     } finally { delete process.env.CONSTELLATE_HOME; }
   });
 
@@ -160,7 +191,7 @@ describe('changes are accepted only from the app on this computer', () => {
     r.on('error', reject); r.end('{}');
   });
 
-  it('refuses another Host (DNS rebinding), another Origin (CSRF), and anything but JSON; the Stripe webhook still works', async () => {
+  it('refuses another Host (DNS rebinding), another Origin (CSRF), and anything but JSON', async () => {
     const hub = new Hub({ signer: LocalSigner.generate(), preview: false });
     const web = new WebServer(hub); registerAppRoutes(web); await web.listen(0);
     const port = Number(new URL(web.url).port);
@@ -178,6 +209,25 @@ describe('changes are accepted only from the app on this computer', () => {
       expect(fromThisComputer({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: `127.0.0.1:${port}` } } as never)).toBe(true);
       expect(fromThisComputer({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'my-tunnel.example.com' } } as never)).toBe(false);
       expect(fromThisComputer({ socket: { remoteAddress: '203.0.113.9' }, headers: { host: `127.0.0.1:${port}` } } as never)).toBe(false);
+    } finally { await web.close(); }
+  });
+
+  it('routes that authenticate themselves still answer callers from the public address (the Stripe webhook, x402 sponsoring)', async () => {
+    const hub = new Hub({ signer: LocalSigner.generate(), preview: false });
+    const web = new WebServer(hub); registerAppRoutes(web);
+    registerEconomyRoutes(web, hub.attachRail(new TestnetLedger()));
+    const cfg = fundingConfig({ CONSTELLATE_PAYMENTS: 'test' }, { get: (n: string) => ({ stripe: 'sk_test_x', 'stripe-webhook': 'whsec_hook' } as Record<string, string>)[n] })!;
+    registerFundingRoutes(web, hub, { ledger: new CreditLedger(null), cfg });
+    await web.listen(0);
+    const port = Number(new URL(web.url).port);
+    // As they arrive through CONSTELLATE_PUBLIC_URL: a public Host, no Origin, not JSON.
+    const outside = { host: 'hooks.example.com', 'content-type': 'text/plain' };
+    try {
+      // Each reaches its own check (the signature, the problem) instead of the local-only refusal.
+      expect(await send(port, { ...outside, 'stripe-signature': 't=1,v1=00' }, '/api/funds/stripe/webhook')).toBe(400);
+      expect(await send(port, outside, `/api/problems/${'ab'.repeat(32)}/sponsor`)).toBe(404);
+      // Everything else from that address is still refused.
+      expect(await send(port, { ...outside, 'content-type': 'application/json' }, '/api/funds/stripe/checkout')).toBe(403);
     } finally { await web.close(); }
   });
 
