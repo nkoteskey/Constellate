@@ -81,6 +81,14 @@ const AUTO_PAGE_MIN_VERIFIED = Number(process.env.CONSTELLATE_PAGE_MIN_VERIFIED 
 
 async function main(argv: string[]) {
   const cmd = argv[0];
+  // <CONSTELLATE_HOME>/serve.env: non-secret switches (real money, paid storage) for however Constellate is launched.
+  // Read before any command builds a hub or touches Autonomi, the library or funds, so `constellate autonomi status`
+  // or `constellate library` see the same archive and caps as the app. Only `serve` lists what it set; every command
+  // reports a refused line (to stderr: `mcp` owns stdout). The demo runs on its own throwaway setup.
+  if (cmd && cmd !== 'demo') {
+    const r = loadServeEnv(process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate'));
+    for (const line of describeServeEnv(cmd === 'serve' ? r : { ...r, applied: [], kept: [] })) console.error(line);
+  }
   if (cmd === 'mcp') {
     const hub = argv.includes('--private') ? await Hub.privateMode() : await Hub.fromEnv();
     if (!argv.includes('--private')) importStarter(hub);
@@ -331,9 +339,7 @@ Lend your computer instead: node "${cli}" models, then node "${cli}" contribute`
     return;
   }
   if (cmd === 'serve') {
-    console.error('Starting Constellate…');
-    // <CONSTELLATE_HOME>/serve.env: non-secret switches (real money, paid storage) for however the app is launched.
-    for (const line of describeServeEnv(loadServeEnv(process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate')))) console.error(line);
+    console.error('Starting Constellate…'); // serve.env was read at the top of main()
     const hub = await Hub.fromEnv();
     console.error(`Loaded ${hub.node.store.all().length.toLocaleString()} records.`);
     importStarter(hub);

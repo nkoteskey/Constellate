@@ -6,7 +6,8 @@ import { join } from 'node:path';
  * with, one KEY=VALUE per line, so turning real money or paid storage on doesn't depend on how the app was launched
  * (docs/MAINNET.md). Only the non-secret switches below are read. Secrets never go in this file: keys live in the
  * encrypted vault (`constellate keys set ...`), and antd's wallet key belongs to antd's own environment. A line
- * that names anything else, or whose value looks like a key, is refused and reported by name only. A value
+ * that names anything else, or whose value looks like a key (or a URL carrying credentials), is refused and reported
+ * by name only, and only when that name is shaped like a switch. A value
  * already set in the real environment always wins over the file.
  */
 export const SERVE_ENV_KEYS: readonly string[] = [
@@ -28,8 +29,36 @@ export const SERVE_ENV_KEYS: readonly string[] = [
 ];
 
 const SECRET_NAME = /key|secret|token|private|password|mnemonic|seed/i;
-// Stripe secret/restricted keys and webhook secrets, and a bare 32-byte hex value (an EVM private key).
-const SECRET_VALUE = /^(sk_|rk_|whsec_)|^(0x)?[0-9a-fA-F]{64}$/;
+// Stripe secret/restricted keys and webhook secrets, and a bare 32-byte hex value (an EVM private key), in any case.
+const SECRET_VALUE = /^(sk_|rk_|whsec_)|^(0x)?[0-9a-f]{64}$/i;
+// What a switch's name looks like. Any other name is never printed: a pasted key can land where a name goes.
+const SHOWABLE_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+/** Switches that hold a URL: never with credentials, a query, or an opaque path segment that could be an API key. */
+const URL_KEYS: Record<string, { also?: string[] }> = {
+  ANTD_URL: {},
+  CONSTELLATE_X402_FACILITATOR: { also: ['cdp'] },
+  CONSTELLATE_PUBLIC_URL: {},
+  CONSTELLATE_BASE_RPC: {},
+};
+const OPAQUE_SEGMENT = /^[A-Za-z0-9_-]{20,}$/;
+
+/** Why a URL switch's value is refused, or null. Never quotes the value. */
+export function urlProblem(key: string, value: string): string | null {
+  const spec = URL_KEYS[key];
+  if (!spec || spec.also?.includes(value)) return null;
+  let u: URL;
+  try { u = new URL(value); } catch { return 'not a URL'; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'only http or https URLs';
+  if (u.username || u.password) return 'the URL carries a username or password: secrets never go in serve.env';
+  if (u.search || u.hash) return 'the URL carries a query or fragment, which can hold a key: secrets never go in serve.env';
+  if (u.pathname.split('/').some((s) => OPAQUE_SEGMENT.test(s))) return 'the URL path has a long opaque segment that looks like an API key: secrets never go in serve.env';
+  return null;
+}
+
+/** A refused line's name as it may be printed: only a name shaped like a switch, never anything that looks like a key. */
+function shownName(key: string): string {
+  return SHOWABLE_NAME.test(key) && !SECRET_VALUE.test(key) ? key : '(a line that isn’t a serve.env switch; name not shown)';
+}
 
 export interface ServeEnvResult { file: string; applied: string[]; kept: string[]; refused: { key: string; why: string }[] }
 
@@ -54,8 +83,10 @@ export function loadServeEnv(home: string, env: NodeJS.ProcessEnv = process.env)
   const res: ServeEnvResult = { file, applied: [], kept: [], refused: [] };
   if (!existsSync(file)) return res;
   for (const { key, value } of parseServeEnv(readFileSync(file, 'utf8'))) {
-    if (!SERVE_ENV_KEYS.includes(key)) { res.refused.push({ key, why: SECRET_NAME.test(key) ? 'secrets never go in serve.env: use `constellate keys set` (or antd\'s own environment)' : 'not a serve.env switch' }); continue; }
+    if (!SERVE_ENV_KEYS.includes(key)) { res.refused.push({ key: shownName(key), why: SECRET_NAME.test(key) ? 'secrets never go in serve.env: use `constellate keys set` (or antd\'s own environment)' : 'not a serve.env switch' }); continue; }
     if (SECRET_VALUE.test(value)) { res.refused.push({ key, why: 'the value looks like a secret key' }); continue; }
+    const bad = urlProblem(key, value);
+    if (bad) { res.refused.push({ key, why: bad }); continue; }
     if (env[key] !== undefined && env[key] !== '') { res.kept.push(key); continue; }
     env[key] = value;
     res.applied.push(key);

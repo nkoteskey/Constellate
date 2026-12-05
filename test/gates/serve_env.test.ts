@@ -68,13 +68,49 @@ describe('serve.env', () => {
     for (const secret of [wallet, stripe, 'whsec_', 'arb1']) expect(log).not.toContain(secret);
   });
 
-  it('the list holds no secret names, and `serve` reads the file before the hub starts', () => {
+  it('never prints a refused name that could be a pasted key, refuses hex keys in any case and URLs that carry secrets', () => {
+    const upper = 'AB'.repeat(32), apiKey = 'Zq8' + 'xY7k'.repeat(8);
+    const env: NodeJS.ProcessEnv = {};
+    const r = loadServeEnv(home([
+      `sk_live_${'x'.repeat(30)}=1`, // a key pasted where a name goes
+      `${'A'.repeat(65)}=1`, // too long to be a switch
+      `${apiKey}=1`, // mixed case: not a switch name
+      `ghp_${'a'.repeat(36)}=1`,
+      `CONSTELLATE_USDC_DEPOSIT_ADDRESS=0X${upper}`,
+      `CONSTELLATE_PUBLIC_URL=${upper}`,
+      'ANTD_URL=http://user:pass@127.0.0.1:8084',
+      `CONSTELLATE_BASE_RPC=https://base-mainnet.example.com/v2/${apiKey}`,
+      'CONSTELLATE_BASE_RPC=https://base.example.com/rpc?apikey=abc',
+      'CONSTELLATE_X402_FACILITATOR=ftp://facilitator.example',
+      'NOT_A_SWITCH=1',
+    ].join('\n')), env);
+    expect(env).toEqual({});
+    const log = describeServeEnv(r).join('\n');
+    for (const leak of ['sk_live', 'A'.repeat(65), apiKey, 'ghp_', upper, 'user:pass', 'apikey', 'abc']) expect(log).not.toContain(leak);
+    expect(log.match(/name not shown/g)).toHaveLength(4);
+    expect(log).toContain('refused NOT_A_SWITCH');
+    expect(r.refused.filter((x) => x.key === 'CONSTELLATE_USDC_DEPOSIT_ADDRESS' || x.key === 'CONSTELLATE_PUBLIC_URL').map((x) => x.why)).toEqual(['the value looks like a secret key', 'the value looks like a secret key']);
+    expect(r.refused.find((x) => x.key === 'ANTD_URL')!.why).toMatch(/username or password/);
+    expect(r.refused.filter((x) => x.key === 'CONSTELLATE_BASE_RPC').map((x) => x.why)).toEqual([expect.stringMatching(/opaque segment/), expect.stringMatching(/query/)]);
+    expect(r.refused.find((x) => x.key === 'CONSTELLATE_X402_FACILITATOR')!.why).toMatch(/http or https/);
+    // Plain URLs and the facilitator's "cdp" still work.
+    const ok: NodeJS.ProcessEnv = {};
+    expect(loadServeEnv(home('ANTD_URL=http://127.0.0.1:8084\nCONSTELLATE_X402_FACILITATOR=cdp\nCONSTELLATE_BASE_RPC=https://mainnet.base.org\nCONSTELLATE_PUBLIC_URL=https://constellate.example/app/\n'), ok).refused).toEqual([]);
+    expect(Object.keys(ok)).toHaveLength(4);
+  });
+
+  it('the list holds no secret names, and every command (not only `serve`) reads the file before anything runs', () => {
     for (const k of SERVE_ENV_KEYS) expect(k).not.toMatch(/KEY$|SECRET|TOKEN|PRIVATE|WALLET_KEY/);
     expect(SERVE_ENV_KEYS).not.toContain('CONSTELLATE_HOME');
     expect(parseServeEnv('A=1\n#B=2\nnot a line\nC = "3"')).toEqual([{ key: 'A', value: '1' }, { key: 'C', value: '3' }]);
     const cli = readFileSync(join(__dirname, '../../src/cli.ts'), 'utf8');
-    const serve = cli.slice(cli.indexOf("if (cmd === 'serve')"));
-    expect(serve.indexOf('loadServeEnv(')).toBeGreaterThan(0);
-    expect(serve.indexOf('loadServeEnv(')).toBeLessThan(serve.indexOf('Hub.fromEnv('));
+    const start = cli.indexOf('async function main(');
+    const read = cli.indexOf('loadServeEnv(');
+    expect(start).toBeGreaterThan(0);
+    // Read once, at the top of main(): before the first command is dispatched and before any hub is built.
+    expect(cli.match(/loadServeEnv\(/g)).toHaveLength(1);
+    expect(read).toBeGreaterThan(start);
+    expect(read).toBeLessThan(cli.indexOf("if (cmd === '", start));
+    for (const build of ['Hub.fromEnv(', 'Hub.privateMode(']) expect(read).toBeLessThan(cli.indexOf(build));
   });
 });

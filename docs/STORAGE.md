@@ -163,7 +163,11 @@ USDC on Base, so they never touch ANT (`src/economy/storage-market.ts`):
   price, valid for minutes. The protocol runs over x0x direct messages: ask,
   price, pay with the bundle, done.
 - **The seller** checks the bundle is the one priced and the payment (the
-  signature here, then its facilitator), uploads, and only then settles.
+  signature here, then its facilitator), checks for free that the upload fits
+  its daily caps, settles the payment, and only then pays for the upload. A
+  payment that doesn't settle means nothing is stored; an upload that fails
+  after settling is reported as paid but not stored (there is no automatic
+  refund).
 - **The receipt** names who stored it, the payment transaction, and whether this
   computer could read the bundle back from Autonomi (`verified`).
 - **Said plainly:** the buyer signs before the upload, so a dishonest seller

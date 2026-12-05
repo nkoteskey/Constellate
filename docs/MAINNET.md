@@ -114,9 +114,24 @@ Only the non-secret switches are read: the ones above, plus
 `CONSTELLATE_MIN_CONFIRMATIONS`, `CONSTELLATE_MIN_PAYOUT_MICRO`,
 `CONSTELLATE_TOPUP_MAX_USD` and `CONSTELLATE_LIBRARY`. A line that names a
 secret, or whose value looks like a key (`sk_…`, `whsec_…`, a 64-hex private
-key), is refused and reported by name only, never by value. A variable already
-set in the real environment wins over the file. `serve` prints which lines it
-applied, kept and refused when it starts.
+key, in any case), is refused and reported by name only, never by value; a
+name that isn't shaped like a switch isn't printed at all, since a pasted key
+can land where a name goes. URL switches (`ANTD_URL`,
+`CONSTELLATE_X402_FACILITATOR`, `CONSTELLATE_PUBLIC_URL`,
+`CONSTELLATE_BASE_RPC`) must be plain http(s) URLs with no username,
+password, query or long opaque path segment, any of which can carry a key. A
+variable already set in the real environment wins over the file. **Every
+command reads it** (`serve`, `autonomi status`, `library run` and the rest), so
+they all see the same archive and caps; `serve` prints which lines it applied,
+kept and refused when it starts, the others only what they refused.
+
+The app's own page (`http://127.0.0.1:4747`) accepts changes only from itself:
+every change (POST) must name this computer and port as its `Host`, carry no
+`Origin` or this page's own, and send JSON. Another website open in the same
+browser, or a DNS name pointed at 127.0.0.1, gets `403`. Owner-only actions
+(approving the wallet, card checkout, payouts) also require a visitor on this
+computer under a local host name, so a tunnel or proxy to the port doesn't make
+its visitors the owner.
 
 ## 5. Autonomi permanent storage (mainnet)
 
@@ -164,18 +179,30 @@ What happens on every upload:
   or nothing is uploaded (`serve` checks it at start, and the archive checks it
   again before its first payment).
 - It is priced first, for free (`/v1/data/cost`, which quotes both the ANT and
-  the estimated gas). If either would pass today's cap, it is refused **before
+  the estimated gas). A quote without both figures as whole numbers is refused,
+  never counted as zero. The gas is reserved at **1.5×** the quote, since antd's
+  figure is an estimate. If either would pass today's cap, it is refused **before
   anything is paid**. The quote counts against the day as soon as it passes,
   so uploads running at once can't pass a cap together, and an upload that
   fails stays counted (a failed upload can still have paid). Both totals are
   kept in `autonomi-spend.json` in the Constellate home folder, so a restart,
-  or `constellate library run` beside `serve`, counts against the same day.
-  They start again at midnight UTC.
+  or `constellate library run` beside `serve`, counts against the same day; a
+  lock file beside it keeps two processes from both passing a cap. They start
+  again at midnight UTC.
 - After paying, it is read back and compared byte for byte before it counts as
   stored. A paid upload is never retried automatically.
 - Published records are **not** uploaded one by one: they travel by gossip, and
   go up in bundles (the daily library, self-store). Named pointers live in one
-  index, written at most every 10 minutes and only when something changed.
+  index, written at most every 10 minutes and only when something changed. The
+  daily library writes its index straight away, before its records count as
+  archived, and closing the hub writes a pending change.
+- **Start with the same identity.** The index is trusted only when signed by a
+  key this computer has used for it; those keys and the newest index address
+  are kept in `autonomi-index.json` in the Constellate home folder, so a start
+  before x0x is up (a different signing key) still finds the library. If this
+  computer has archived before and can't find the newest index it signed, it
+  refuses to read or write pointers rather than start an empty index over the
+  old one: restore the home folder (or that file and the records) first.
 
 ### What the caps mean in dollars
 
@@ -190,15 +217,17 @@ At example prices of **$0.02 per ANT** and **$1,400 per ETH** (as of
 So the most the caps allow is about **$6.80 a day**. In practice the gas cap
 binds first. A real mainnet antd quoted every upload Constellate makes (a few
 KB to a few MB is 3 chunks) at about 0.17–0.57 ANT plus **0.00015 ETH** of gas,
-paying chunk by chunk. 0.002 ETH ÷ 0.00015 ETH is **13 uploads a day**, and
-13 uploads × about 0.2 ANT is about 2.6 ANT ($0.05). A day at the cap is then
-about **$2.85**, nearly all of it gas.
+paying chunk by chunk. Each upload reserves 1.5 × 0.00015 = 0.000225 ETH, so
+0.002 ETH allows **8 uploads a day**. 8 uploads at the quoted 0.00015 ETH and
+about 0.2 ANT is about 0.0012 ETH ($1.68) and 1.6 ANT ($0.03): a day at the cap
+is about **$1.71**, nearly all of it gas, and at most $2.80 of gas if antd's
+estimate is as far off as the margin allows.
 
 What uses those uploads:
 
 | What | Uploads |
 |---|---|
-| The daily library (`constellate library run`) | 2 a day (bundle, manifest) |
+| The daily library (`constellate library run`) | 3 a day (bundle, manifest, index) |
 | The index of named pointers | 1 per flush, at most every 10 minutes, only after a change |
 | Cluster summaries (every 6 hours) | 1 per new summary |
 | Agent memory (`memory_put`) | 2 per note |
@@ -207,10 +236,11 @@ What uses those uploads:
 
 When a cap is reached, the rest wait until the next day: the upload is refused
 with "nothing was paid", and a pending index change is kept for the next flush.
-Raise the gas cap if 13 a day is too few.
+Raise the gas cap if 8 a day is too few.
 
 **Merkle payment** pays for a batch of chunks in one transaction, quoted at a
-third of the gas (0.00005 ETH, about 40 uploads a day under the same cap).
+third of the gas (0.00005 ETH, 26 uploads a day under the same cap with the
+margin).
 antd's default (`auto`) only uses it from 64 chunks, larger than anything
 Constellate uploads. Setting `CONSTELLATE_AUTONOMI_PAYMENT_MODE=merkle` asks
 for it on every upload; it hasn't been tried with real money yet (below).

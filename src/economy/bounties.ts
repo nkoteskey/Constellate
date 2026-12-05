@@ -70,7 +70,7 @@ export class Bounties {
     if (this.view(req).accept === 'check') throw new Error('this bounty is paid to the first answer that passes its check; the asker doesn\'t pick');
     const money = recordMoney(req.rec.body);
     if (money !== this.money) throw new Error(`that bounty was offered in ${money} money; this computer now runs on ${this.money} money, so it isn't paid from here`);
-    const a =this.hub.node.store.get(answerId);
+    const a = this.hub.node.store.get(answerId);
     if (!a || a.rec.kind !== 'answer' || !a.rec.refs.includes(requestId)) throw new Error('that is not an answer to this bounty');
     if (a.operatorId === req.operatorId) throw new Error('answers from your own computers can\'t earn your bounty');
     await this.hub.confirm(answerId, { note: 'picked by the asker for the bounty' }, { publish: true });

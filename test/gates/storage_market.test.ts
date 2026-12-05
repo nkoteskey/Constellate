@@ -81,7 +81,7 @@ describe('storing for others', () => {
     // The person's wallet signs the typed data (here, the same key in Node).
     const r = await buyer.selfStore.marketPay(q.id, signAuthorization(q.typed_data.message, sk));
     expect(r).toMatchObject({ stored: 3, archive: 'autonomi', published: true });
-    expect(calls.map((c) => c.path)).toEqual(['/verify', '/settle']); // checked, uploaded, then settled
+    expect(calls.map((c) => c.path)).toEqual(['/verify', '/settle']); // checked, settled, then uploaded
     expect(calls[1].body.paymentRequirements).toMatchObject({ scheme: 'exact', network: 'base', payTo, maxAmountRequired: '10000' });
     const receipt = buyer.node.store.get(r.receipt)!.rec.body as Record<string, any>;
     expect(receipt).toMatchObject({ type: 'self_store', stored_by: seller.node.agentId, verified: true, payment: { asset: 'USDC', network: 'base', amount_micro: '10000', transaction: '0x' + 'cd'.repeat(32) } });
@@ -99,6 +99,53 @@ describe('storing for others', () => {
     seller.market.facilitator = fac;
     const q3 = await buyer.selfStore.marketQuote(seller.node.agentId, payer);
     await expect(buyer.selfStore.marketPay(q3.id, signAuthorization(q3.typed_data.message, secp256k1.utils.randomSecretKey()))).rejects.toThrow(/isn’t the payer’s/);
+  });
+});
+
+describe('storing for others: the buyer pays before the seller pays for the upload', () => {
+  /** A seller whose archive counts its uploads and can say a bundle doesn't fit today's caps or fail to upload. */
+  async function market(facOpts: { settle?: boolean }, archiveOpts: { fits?: boolean; putFails?: boolean } = {}) {
+    const home = mkdtempSync(join(tmpdir(), 'market-order-'));
+    const shared = new LocalArchive(join(home, 'autonomi'));
+    const puts: string[] = []; let armed = false; // failures start once the buyer pays
+    const sellerArchive = Object.assign(Object.create(shared), {
+      fits: async () => (archiveOpts.fits === false ? { ok: false as const, reason: 'today\'s storage budget would be exceeded' } : { ok: true as const }),
+      put: async (b: Uint8Array) => { puts.push('put'); if (armed && archiveOpts.putFails) throw new Error('antd went away'); return shared.put(b); },
+    });
+    const seller = new Hub({ signer: LocalSigner.generate(), preview: false, archive: sellerArchive });
+    const buyer = new Hub({ signer: LocalSigner.generate(), preview: false, archive: shared });
+    const { fac, calls } = fakeFacilitator(facOpts);
+    seller.market.facilitator = fac;
+    const hubs = new Map([[seller.node.agentId, seller], [buyer.node.agentId, buyer]]);
+    for (const [id, h] of hubs) h.market.transport = { send: async (to, msg) => { setTimeout(() => hubs.get(to)!.market.handle(id, Buffer.from(JSON.stringify(msg)).toString('base64')), 1); } };
+    buyer.node.ingest(seller.node.store.get(await seller.market.offer({ price_micro_usdc_per_mb: 50_000, min_micro_usdc: 10_000, max_bytes: 65536, pay_to: '0x' + '22'.repeat(20), network: 'base' }))!.rec);
+    await buyer.node.submit(failure(1), { publish: true });
+    const sk = secp256k1.utils.randomSecretKey(), payer = addressFromPublicKey(secp256k1.getPublicKey(sk, false));
+    const q = await buyer.selfStore.marketQuote(seller.node.agentId, payer);
+    puts.length = 0; armed = true; // count only what the payment leads to
+    const pay = () => buyer.selfStore.marketPay(q.id, signAuthorization(q.typed_data.message, sk));
+    return { pay, calls, puts };
+  }
+
+  it('a payment that doesn’t settle: nothing is uploaded, nothing paid for storage', async () => {
+    const m = await market({ settle: false });
+    await expect(m.pay()).rejects.toThrow(/the payment didn’t settle.*nothing was stored/);
+    expect(m.calls.map((c) => c.path)).toEqual(['/verify', '/settle']);
+    expect(m.puts).toEqual([]);
+  });
+
+  it('an upload that wouldn’t fit today’s caps: refused before the payment settles', async () => {
+    const m = await market({}, { fits: false });
+    await expect(m.pay()).rejects.toThrow(/can’t store it today.*nothing was charged/);
+    expect(m.calls.map((c) => c.path)).toEqual(['/verify']); // never settled
+    expect(m.puts).toEqual([]);
+  });
+
+  it('an upload that fails after settling says plainly it was paid but not stored', async () => {
+    const m = await market({}, { putFails: true });
+    await expect(m.pay()).rejects.toThrow(/paid \(transaction 0x(cd){32}\) but not stored: antd went away/);
+    expect(m.calls.map((c) => c.path)).toEqual(['/verify', '/settle']);
+    expect(m.puts).toEqual(['put']);
   });
 });
 

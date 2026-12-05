@@ -16,7 +16,8 @@ import { authorization, paymentProblem, requirements, typedData, type Authorizat
  *                                                                  in the buyer's own wallet)
  *   seller → buyer   store.done   { id, address, transaction }     or store.failed { id, reason }
  * The seller checks the bundle matches what was priced and the payment (here, then with its x402 facilitator),
- * uploads, and only then settles. The buyer's receipt names who stored it and the payment transaction, and says
+ * checks for free that the upload fits its daily caps, settles, and only then pays for the upload, so nobody stores
+ * for free; an upload that fails after settling is reported as paid but not stored. The buyer's receipt names who stored it and the payment transaction, and says
  * whether this computer could read the bundle back from Autonomi; anyone who can read it later can check it.
  *
  * Trust, said plainly: the buyer signs before the upload, so a dishonest seller could take a small payment and
@@ -104,9 +105,16 @@ export class StorageMarket {
       if (local) return reply({ t: 'store.failed', reason: local });
       const v = await this.facilitator!.verify(payment, ask.req).catch((e) => ({ valid: false, reason: (e as Error).message }));
       if (!v.valid) return reply({ t: 'store.failed', reason: `payment not valid: ${v.reason ?? 'refused'}` });
-      const address = await this.hub.archive.put(new Uint8Array(bundle));
+      // The buyer's payment settles before this computer pays for the upload, so nobody stores for free. First a free
+      // check that the upload fits today's caps, so a payment isn't taken for an upload that would be refused.
+      const fits = this.hub.archive.fits ? await this.hub.archive.fits(new Uint8Array(bundle)) : { ok: true as const };
+      if (!fits.ok) return reply({ t: 'store.failed', reason: `this computer can’t store it today (${fits.reason}); nothing was charged` });
       const s = await this.facilitator!.settle(payment, ask.req).catch((e) => ({ ok: false, transaction: '', reason: (e as Error).message }));
-      if (!s.ok) return reply({ t: 'store.failed', reason: `stored, but the payment didn’t settle: ${s.reason ?? 'refused'}` });
+      if (!s.ok) return reply({ t: 'store.failed', reason: `the payment didn’t settle (${s.reason ?? 'refused'}); nothing was stored` });
+      let address: string;
+      try { address = await this.hub.archive.put(new Uint8Array(bundle)); } catch (e) {
+        return reply({ t: 'store.failed', reason: `paid (transaction ${s.transaction}) but not stored: ${(e as Error).message}. Ask the storing computer about it.` });
+      }
       return reply({ t: 'store.done', address, transaction: s.transaction });
     }
   }
