@@ -152,7 +152,12 @@ What happens on every upload:
   again before its first payment).
 - It is priced first, for free (`/v1/data/cost`, which quotes both the ANT and
   the estimated gas). If either would pass today's cap, it is refused **before
-  anything is paid**. Both totals start again at midnight UTC.
+  anything is paid**. The quote counts against the day as soon as it passes,
+  so uploads running at once can't pass a cap together, and an upload that
+  fails stays counted (a failed upload can still have paid). Both totals are
+  kept in `autonomi-spend.json` in the Constellate home folder, so a restart,
+  or `constellate library run` beside `serve`, counts against the same day.
+  They start again at midnight UTC.
 - After paying, it is read back and compared byte for byte before it counts as
   stored. A paid upload is never retried automatically.
 - Published records are **not** uploaded one by one: they travel by gossip, and
@@ -161,8 +166,8 @@ What happens on every upload:
 
 ### What the caps mean in dollars
 
-At example prices of **$0.02 per ANT** and **$1,400 per ETH** (check the day's
-prices; both move):
+At example prices of **$0.02 per ANT** and **$1,400 per ETH** (as of
+2026-12-04; check the day's prices, both move):
 
 | Cap | Setting | At most a day |
 |---|---|---|

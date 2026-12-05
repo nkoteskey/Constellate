@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, Server } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
@@ -261,6 +261,55 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     (archive as any).o.dailyGasCapWei = String(QUOTED_GAS.single * 4n);
     expect(await archive.flush()).toMatch(/^[0-9a-f]{64}$/);
     expect(indexRecords(store)).toHaveLength(1);
+  });
+
+  it('counts the quote before paying: uploads at once can\'t pass a cap together, and a failed upload stays counted', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(QUOTED_GAS.single) });
+    const both = await Promise.allSettled([a.put(new Uint8Array(10)), a.put(new Uint8Array(11))]);
+    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(String((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/gas budget .* nothing was paid/);
+    expect(antd.paid).toEqual(['data']);
+
+    // antd fails the upload (it may still have paid): the quote stays counted against today's caps.
+    let posts = 0;
+    const url = await serve((m, p) => {
+      if (p === '/health') return [200, { network: 'default', evm_network: 'arbitrum-one' }];
+      if (p === '/v1/data/cost') return [200, { cost: '100', chunk_count: 3, estimated_gas_cost_wei: '1000', payment_mode: 'single' }];
+      if (p === '/v1/data/public') { posts++; return [500, { error: 'payment sent, store failed' }]; }
+      return [404, {}];
+    });
+    const f = new AutonomiArchive({ url, dailyCapAtto: '100000', dailyGasCapWei: '1500' });
+    await expect(f.put(new Uint8Array([1]))).rejects.toThrow(/500/);
+    expect(await f.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: '1000' });
+    await expect(f.put(new Uint8Array([2]))).rejects.toThrow(/gas budget .* nothing was paid/);
+    expect(posts).toBe(1);
+  });
+
+  it('keeps the day\'s totals in a ledger file, so a restart or a second process shares the same caps', async () => {
+    const antd = await antdStandIn();
+    const ledgerFile = join(mkdtempSync(join(tmpdir(), 'autonomi-ledger-')), 'autonomi-spend.json');
+    const caps = { url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(QUOTED_GAS.single * 2n), ledgerFile };
+    await new AutonomiArchive(caps).put(new Uint8Array(10));
+    const today = new Date().toISOString().slice(0, 10);
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toEqual({ day: today, atto: '100', gas_wei: String(QUOTED_GAS.single) });
+    // A second archive (a restart, or `constellate library run` beside `serve`) sees the first one's spending.
+    const again = new AutonomiArchive(caps);
+    expect(await again.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: String(QUOTED_GAS.single) });
+    await again.put(new Uint8Array(11));
+    await expect(new AutonomiArchive(caps).put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
+    expect(antd.paid).toEqual(['data', 'data']);
+    // Yesterday's totals don't count today; a ledger that can't be read refuses before paying.
+    writeFileSync(ledgerFile, JSON.stringify({ day: '2000-01-01', atto: '999999999', gas_wei: '999999999999999999' }));
+    await new AutonomiArchive(caps).put(new Uint8Array(13));
+    writeFileSync(ledgerFile, '{not json');
+    await expect(new AutonomiArchive(caps).put(new Uint8Array(14))).rejects.toThrow(/ledger .* nothing was paid/);
+    expect(antd.paid).toEqual(['data', 'data', 'data']);
+    // From the environment, the ledger lives in the Constellate home folder.
+    const home = mkdtempSync(join(tmpdir(), 'constellate-home-'));
+    const fromEnv = autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes', CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '1000000', CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: GAS, ANTD_URL: antd.url, CONSTELLATE_HOME: home })!;
+    await fromEnv.put(new Uint8Array(15));
+    expect(JSON.parse(readFileSync(join(home, 'autonomi-spend.json'), 'utf8')).atto).toBe('150');
   });
 
   it('sends payment_mode as the string "auto" (antd refuses the number 0 with 422)', async () => {
