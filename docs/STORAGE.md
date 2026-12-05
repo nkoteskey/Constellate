@@ -137,7 +137,7 @@ new tab, which sells USDC on Base straight to the person's wallet
 (`src/economy/onramp.ts`). The buyer needs a Coinbase account: they sign in, or
 sign up, on Coinbase's page, and pay from that account (a debit card or bank
 account linked to it). Coinbase ended guest checkout without an account on
-2026-06-30. Coinbase's listed fees (read 2026-12-04) are 2.5% by debit card and
+2026-06-30. Coinbase's listed fees (as of 2026-12-04) are 2.5% by debit card and
 1% by bank (ACH), plus a spread in the price. Coinbase handles sign-in, payment
 and any checks; this app never sees them.
 
@@ -146,9 +146,8 @@ running the app (`constellate keys set cdp`, the JSON file Coinbase gives).
 Without one, the sheet says to get USDC on Base anywhere and send it to the
 wallet. A new CDP project's Onramp starts in **trial mode**, with low purchase
 limits, until its owner applies for full access in the CDP portal under
-Payments → Onramp & Offramp. The app sends Coinbase no `redirectUrl`, so the
-page works when the app runs on 127.0.0.1; keep it that way (a redirect has to
-be on a domain allowlisted in the CDP project).
+Payments → Onramp & Offramp. The app sends Coinbase no `redirectUrl`, which is
+what lets the page work when the app runs on 127.0.0.1; keep it that way.
 
 #### Store for others (x402)
 A computer that already holds ANT can store other people's contributions for

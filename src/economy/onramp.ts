@@ -9,8 +9,8 @@ import { isAddress } from './evm.js';
  * sign-in, payment, any identity checks and delivery; this app never sees them or holds the money. Creating a session
  * needs a Coinbase Developer Platform secret API key (Ed25519), which whoever runs this computer stores with
  * `constellate keys set cdp` (the JSON file Coinbase gives, or "id:secret"). Without one, the app says how to get
- * USDC on Base another way. The request sends no redirectUrl on purpose: Coinbase only accepts redirects to domains
- * allowlisted in the CDP project, and without one the page works when the app runs on 127.0.0.1.
+ * USDC on Base another way. The request sends no redirectUrl on purpose: that is what lets the page work when the
+ * app runs on 127.0.0.1, so never add one.
  *
  * API (read 2026-11-22, docs.cdp.coinbase.com): POST https://api.cdp.coinbase.com/platform/v2/onramp/sessions with
  * a Bearer JWT (EdDSA; iss "cdp", sub and kid the key id, aud ["cdp_service"], nbf, exp two minutes later, uri

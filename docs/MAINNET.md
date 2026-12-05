@@ -28,18 +28,18 @@ constellate keys set stripe-webhook   # whsec_… from the webhook below
      `checkout.session.completed` and `checkout.session.async_payment_succeeded`,
      and copy its signing secret.
    - **A hub on your own computer** (no public address): the Stripe CLI
-     forwards events to it. For live payments it needs `--live`, since it
-     listens in a sandbox by default
+     forwards events to it. It listens in a sandbox (test mode) by default
      ([docs.stripe.com/cli/listen](https://docs.stripe.com/cli/listen)):
      ```sh
-     stripe listen --live \
+     stripe listen \
        --events checkout.session.completed,checkout.session.async_payment_succeeded \
        --forward-to http://127.0.0.1:4747/api/funds/stripe/webhook
      ```
-     It prints a `whsec_…` signing secret when it starts (`stripe listen --live
+     It prints a `whsec_…` signing secret when it starts (`stripe listen
      --print-secret` prints it alone). Test and live secrets are different
      ([docs.stripe.com/webhooks](https://docs.stripe.com/webhooks)), so store
-     the one for the mode you run in. Payments made while the CLI isn't running
+     the one for the mode you run in. Live card payments (`--live`) are paused
+     with the rest of this section. Payments made while the CLI isn't running
      aren't forwarded; Stripe's Dashboard can resend them.
 3. Store both keys as above, and set `CONSTELLATE_PUBLIC_URL=https://<your hub>`
    (or `http://127.0.0.1:4747` on your own computer) so Stripe returns people
@@ -243,6 +243,9 @@ Every bounty, receipt, sponsorship and review request this computer writes says
 which money it is about, in its `money` field: `play` (play credits),
 `test` (Stripe test mode, test USDC) or `live` (real dollars or USDC). A record
 without it counts as play.
+
+Live credit is paused with sections 1–3, and so are live bounties and escrow
+paid from it; play and test work as below.
 
 Payouts, escrow and totals only act on records in the mode this computer runs
 in now. A play or test bounty is never paid from a live balance, and the other
