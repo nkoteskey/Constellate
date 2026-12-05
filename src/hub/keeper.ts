@@ -92,7 +92,7 @@ export class Keeper {
     const atto = auto ? auto.log.slice(logFrom).reduce((n, e) => n + (/^\d+$/.test(e.atto) ? BigInt(e.atto) : 0n), 0n) : 0n;
     const was = this.state();
     this.save({ archived: [...was.archived, ...p.records.map((r) => r.id)], bundles: { ...was.bundles, ...Object.fromEntries(p.records.map((r) => [r.id, addr])) } });
-    const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'payment: storage_spend', domain: ['payments', 'storage'], environment: auto ? 'autonomi' : 'local' }, body: { type: 'storage_spend', payer: FUND, payee: auto ? 'autonomi' : 'local', amount: 0, tx: addr, rail: 'archive', network: auto ? 'autonomi' : 'local', address: addr, bytes: bytes.length, records: p.records.length, atto_ant: atto.toString(), archive: auto ? 'autonomi' : 'local', by: p.by }, refs: [] }, { publish: true });
+    const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'payment: storage_spend', domain: ['payments', 'storage'], environment: auto ? 'autonomi' : 'local' }, body: { type: 'storage_spend', payer: FUND, payee: auto ? 'autonomi' : 'local', amount: 0, tx: addr, rail: 'archive', network: auto ? 'autonomi' : 'local', address: addr, bytes: bytes.length, records: p.records.length, atto_ant: atto.toString(), archive: auto ? 'autonomi' : 'local', by: p.by, money: auto ? 'live' : 'play' }, refs: [] }, { publish: true });
     return { uploaded: true as const, address: addr, records: p.records.length, bytes: bytes.length, atto_ant: atto.toString(), by: p.by, receipt: record.id };
   }
 

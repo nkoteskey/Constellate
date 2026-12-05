@@ -4,6 +4,7 @@ import { Board } from '../work/board.js';
 import { VerifierRegistry } from '../work/verifiers.js';
 import { verifyRecord } from '../core/record.js';
 import { StoredRecord } from '../store/records.js';
+import { railMoney } from '../economy/money.js';
 
 /**
  * Supporting capabilities that sit across the five services:
@@ -46,6 +47,8 @@ export class Collab {
   // ── Mid-task help requests through the Swarm ──────────────────────
   async askForHelp(body: HelpBody, board: Board, domain: string[], refs: string[] = []) {
     if (!this.verifiers.get(body.verifier)) throw new Error('help requests must name a verifier so the answer is checkable');
+    // A bounty says which money it's in (src/economy/money.ts).
+    if (body.bounty > 0 && !(body as { money?: string }).money) body = { ...body, money: railMoney(this.hub.economy?.rail) } as HelpBody;
     const { record } = await this.hub.node.submit({ kind: 'help_request', context: { task: body.question, domain, environment: '' }, body, refs }, { publish: true });
     await board.ensure(`[help ${record.id.slice(0, 10)}] ${body.question.slice(0, 80)}`, { help: record.id, needs: body.needs });
     return record;

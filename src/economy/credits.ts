@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PaymentRail, SignedMandate, Settlement, verifyMandate } from './rail.js';
 import { canonicalBytes, sha256Hex } from '../core/canonical.js';
+import type { Money } from './money.js';
 
 /**
  * Real-money credit, in micro-US-dollars (1,000,000 = $1, the same unit as the
@@ -17,12 +18,14 @@ export interface JournalEntry { type: 'deposit' | 'transfer' | 'payout'; account
 export class CreditLedger implements PaymentRail {
   readonly name = 'credits';
   readonly network: string;
+  readonly money: Money;
   private balances = new Map<string, number>();
   private refs = new Set<string>();
   private entries: JournalEntry[] = [];
 
   constructor(private readonly path: string | null, opts: { live?: boolean; play?: boolean } = {}) {
     this.network = opts.live ? 'constellate-credit:usd' : opts.play ? 'constellate-credit:play' : 'constellate-credit:usd-test';
+    this.money = opts.live ? 'live' : opts.play ? 'play' : 'test';
     if (path && existsSync(path)) for (const line of readFileSync(path, 'utf8').split('\n')) if (line.trim()) this.apply(JSON.parse(line) as JournalEntry, false);
   }
 

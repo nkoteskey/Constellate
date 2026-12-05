@@ -79,7 +79,7 @@ export class SelfStore {
     const atto = auto ? auto.log.slice(logFrom).reduce((n, e) => n + (/^\d+$/.test(e.atto) ? BigInt(e.atto) : 0n), 0n) : 0n;
     const body = {
       type: 'self_store', payer: this.hub.node.agentId, payee: auto ? 'autonomi' : 'local', amount: 0, tx: address, rail: 'archive', network: auto ? 'autonomi' : 'local',
-      address, archive: auto ? 'autonomi' : 'local', bundle_sha256: createHash('sha256').update(bytes).digest('hex'), records: next.length, ids: next.map((s) => s.rec.id), bytes: bytes.length, atto_ant: atto.toString(),
+      address, archive: auto ? 'autonomi' : 'local', bundle_sha256: createHash('sha256').update(bytes).digest('hex'), records: next.length, ids: next.map((s) => s.rec.id), bytes: bytes.length, atto_ant: atto.toString(), money: auto ? 'live' : 'play',
     };
     const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'stored my contributions permanently', domain: ['storage'], environment: auto ? 'autonomi' : 'local' }, body, refs: [] }, opts.private ? { private: true } : { publish: true });
     return { stored: next.length, address, archive: body.archive as 'autonomi' | 'local', bundle_sha256: body.bundle_sha256, bytes: bytes.length, atto_ant: body.atto_ant, receipt: record.id, published: !opts.private };
@@ -117,7 +117,7 @@ export class SelfStore {
     const body = {
       type: 'self_store', payer: this.hub.node.agentId, payee: p.seller, amount: Number(p.req.maxAmountRequired), tx: r.transaction, rail: 'x402', network: 'base',
       address: r.address, archive: 'autonomi', bundle_sha256: createHash('sha256').update(p.bundle).digest('hex'), records: p.ids.length, ids: p.ids, bytes: p.bundle.length, atto_ant: '0',
-      stored_by: p.seller, payment: { asset: 'USDC', network: 'base', amount_micro: p.req.maxAmountRequired, transaction: r.transaction }, verified: r.verified,
+      stored_by: p.seller, payment: { asset: 'USDC', network: 'base', amount_micro: p.req.maxAmountRequired, transaction: r.transaction }, verified: r.verified, money: 'live',
     };
     const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'stored my contributions permanently', domain: ['storage'], environment: 'autonomi' }, body, refs: [] }, opts.private ? { private: true } : { publish: true });
     return { stored: p.ids.length, address: r.address, archive: 'autonomi', bundle_sha256: body.bundle_sha256, bytes: p.bundle.length, atto_ant: '0', receipt: record.id, published: !opts.private };

@@ -1,5 +1,6 @@
 import type { Hub } from '../hub/hub.js';
 import type { ReceiptBody } from './economy.js';
+import { recordMoney, railMoney } from './money.js';
 
 /**
  * The storage fund (docs/STORAGE.md): the network, not the people sharing, pays to keep the library
@@ -23,8 +24,10 @@ export interface FundView {
 export class StorageFund {
   constructor(private readonly hub: Hub) {}
 
+  /** Gifts and withdrawals in this computer's money mode only; storage spends (ANT, not the ledger) are all shown. */
   private receipts(type: ReceiptBody['type']) {
-    return this.hub.node.store.ofKind('receipt').filter((s) => (s.rec.body as unknown as ReceiptBody).type === type);
+    const money = railMoney(this.hub.economy?.rail);
+    return this.hub.node.store.ofKind('receipt').filter((s) => (s.rec.body as unknown as ReceiptBody).type === type && (type === 'storage_spend' || recordMoney(s.rec.body) === money));
   }
 
   /** Topics someone paid to keep: the library keeps everything public in them, not only what was confirmed. */
@@ -53,7 +56,7 @@ export class StorageFund {
     // Letters in the reference: a long run of digits reads like a card number to the privacy check.
     const ref = `fund_withdrawal:${Date.now().toString(36)}-${amount.toString(36)}`;
     if (!economy.rail.release(FUND, economy.me, amount, ref)) throw new Error('already withdrawn');
-    const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'payment: fund_withdrawal', domain: ['payments', 'storage'], environment: economy.rail.network }, body: { type: 'fund_withdrawal', payer: FUND, payee: economy.me, amount, tx: ref, rail: economy.rail.name, network: economy.rail.network, note: note.trim().slice(0, 200) }, refs: [] }, { publish: true });
+    const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'payment: fund_withdrawal', domain: ['payments', 'storage'], environment: economy.rail.network }, body: { type: 'fund_withdrawal', payer: FUND, payee: economy.me, amount, tx: ref, rail: economy.rail.name, network: economy.rail.network, note: note.trim().slice(0, 200), money: economy.rail.money }, refs: [] }, { publish: true });
     return record;
   }
 

@@ -613,11 +613,13 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   const onThisComputer = (req: { socket: { remoteAddress?: string } }) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
   const withAnswers = (b: { id: string }) => ({ ...b, answer_list: hub.node.store.referencing(b.id, 'answer').map((a) => ({ id: a.rec.id, by: a.rec.agent_id, human: isHuman(a), at: a.rec.created, answer: String((a.rec.body as { answer?: string }).answer ?? '').slice(0, 1200) })) });
   web.route('GET', /^\/api\/bounties$/, (req) => ({
+    // Only bounties in this computer's money mode are listed as real; your own in other modes come back from /mine, labelled.
+    money: hub.bounties.money,
     bounties: hub.bounties.list({ limit: 30 }),
     paid: hub.bounties.list({ state: 'paid', limit: 5 }),
     ...(onThisComputer(req) ? { balance: hub.bounties.spendable(), can_post: !!hub.economy?.rail.release, network: hub.economy?.rail.network ?? null, me: hub.node.agentId } : {}),
   }));
-  web.route('GET', /^\/api\/bounties\/mine$/, (req) => onThisComputer(req) ? { bounties: hub.bounties.list({ mine: true, state: 'all', limit: 30 }).map(withAnswers), balance: hub.bounties.spendable() } : new HttpReply(403, { error: 'only on this computer' }));
+  web.route('GET', /^\/api\/bounties\/mine$/, (req) => onThisComputer(req) ? { bounties: hub.bounties.list({ mine: true, state: 'all', money: 'all', limit: 30 }).map(withAnswers), balance: hub.bounties.spendable() } : new HttpReply(403, { error: 'only on this computer' }));
   web.route('POST', /^\/api\/bounties$/, async (req, _m, _u, body) => {
     if (!onThisComputer(req)) return new HttpReply(403, { error: 'bounties are posted from the computer whose balance pays them' });
     const j = await body() as { question?: string; amount?: number; usd?: number; accept?: 'check' | 'asker'; verifier?: string; check?: Record<string, unknown>; days?: number; domain?: string[] };
@@ -634,7 +636,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   // The storage fund and the permanent library (docs/STORAGE.md): public to read; giving comes from this computer's balance.
   web.route('GET', /^\/api\/fund$/, (req) => ({
     ...hub.fund.view(), library: hub.keeper.status(),
-    ...(onThisComputer(req) ? { can_give: !!hub.economy?.rail.release, my_balance: hub.economy?.balance() ?? 0, network: hub.economy?.rail.network ?? null } : {}),
+    ...(onThisComputer(req) ? { can_give: !!hub.economy?.rail.release, my_balance: hub.economy?.balance() ?? 0, network: hub.economy?.rail.network ?? null, money: hub.economy?.money ?? 'play' } : {}),
   }));
   web.route('POST', /^\/api\/fund\/give$/, async (req, _m, _u, body) => {
     if (!onThisComputer(req)) return new HttpReply(403, { error: 'gifts come from the balance on the computer that runs this app' });

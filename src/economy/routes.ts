@@ -17,7 +17,7 @@ export function registerEconomyRoutes(web: WebServer, economy: Economy) {
       scheme: 'exact', asset: 'USDC-testnet', maxTimeoutSeconds: 600, network: economy.rail.network, maxAmountRequired: String(amount), resource: url.pathname, description: 'Sponsor this problem: contributors are paid per verified checkpoint', payTo: economy.me,
     });
     if (!r.ok) return new HttpReply(r.status, r.body);
-    const receipt = await economy.hub.node.submit({ kind: 'receipt', context: { task: 'x402 sponsorship received', domain: ['payments'], environment: r.settlement.network }, body: { type: 'x402', payer: r.mandate.mandate.payer, payee: economy.me, amount, tx: r.settlement.tx, rail: r.settlement.rail, network: r.settlement.network, mandate: r.mandate }, refs: [m[1]] }, { publish: true });
+    const receipt = await economy.hub.node.submit({ kind: 'receipt', context: { task: 'x402 sponsorship received', domain: ['payments'], environment: r.settlement.network }, body: { type: 'x402', payer: r.mandate.mandate.payer, payee: economy.me, amount, tx: r.settlement.tx, rail: r.settlement.rail, network: r.settlement.network, mandate: r.mandate, money: economy.money }, refs: [m[1]] }, { publish: true });
     await economy.sponsor(m[1], perCheckpoint);
     return new HttpReply(200, { sponsored: m[1], amount, per_checkpoint: perCheckpoint, receipt: receipt.record.id }, { 'X-PAYMENT-RESPONSE': r.responseHeader });
   });

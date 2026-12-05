@@ -2,6 +2,7 @@ import type { Hub } from '../hub/hub.js';
 import type { StoredRecord } from '../store/records.js';
 import type { HelpBody } from '../collab/collab.js';
 import type { ReceiptBody } from './economy.js';
+import { recordMoney, railMoney, type Money } from './money.js';
 
 /**
  * Bounties (docs/BOUNTIES.md): a question with money set aside up front.
@@ -16,7 +17,7 @@ import type { ReceiptBody } from './economy.js';
  * - Answers from the asker's own operator never earn the bounty. Every payment is a signed receipt.
  */
 export type Accept = 'check' | 'asker';
-export interface BountyBody extends HelpBody { expires: string; accept: Accept }
+export interface BountyBody extends HelpBody { expires: string; accept: Accept; money?: Money }
 
 export const ESCROW = (requestId: string) => `escrow:${requestId}`;
 const DAY = 86_400_000;
@@ -25,6 +26,8 @@ const MAX_DAYS = 90;
 export interface BountyView {
   id: string; question: string; amount: number; accept: Accept; verifier: string; expires: string; asker: string; at: string; domain: string[];
   state: 'open' | 'paid' | 'refunded' | 'expired' | 'not_held';
+  /** Which money it's in (src/economy/money.ts); only bounties in this computer's mode are real here. */
+  money: Money;
   answers: number; paid_to: { agent: string; answer: string; amount: number }[];
 }
 
@@ -53,7 +56,7 @@ export class Bounties {
     }
     if (economy.balance() < amount) throw new Error(`not enough balance: you have ${usd(economy.balance())}, the bounty is ${usd(amount)}`);
     const days = Math.min(MAX_DAYS, Math.max(1, o.days ?? 7));
-    const body: BountyBody = { question: o.question, needs: 'any', verifier: o.verifier ?? '', check: o.check ?? {}, bounty: amount, expires: new Date(Date.now() + days * DAY).toISOString(), accept };
+    const body: BountyBody = { question: o.question, needs: 'any', verifier: o.verifier ?? '', check: o.check ?? {}, bounty: amount, expires: new Date(Date.now() + days * DAY).toISOString(), accept, money: economy.rail.money };
     const { record } = await this.hub.node.submit({ kind: 'help_request', context: { task: o.question.slice(0, 200), domain: o.domain, environment: '' }, body: body as unknown as Record<string, unknown>, refs: o.refs ?? [] }, { publish: true });
     await this.hub.board.ensure(`[bounty ${record.id.slice(0, 10)}] ${o.question.slice(0, 80)}`, { help: record.id, needs: 'any' }).catch(() => {});
     await economy.pay(ESCROW(record.id), amount, 'bounty_hold', [record.id]);
@@ -64,7 +67,9 @@ export class Bounties {
   async award(requestId: string, answerId: string) {
     const req = this.request(requestId);
     if (req.rec.agent_id !== this.hub.node.agentId) throw new Error('only the asker can pick the answer');
-    const a = this.hub.node.store.get(answerId);
+    const money = recordMoney(req.rec.body);
+    if (money !== this.money) throw new Error(`that bounty was offered in ${money} money; this computer now runs on ${this.money} money, so it isn't paid from here`);
+    const a =this.hub.node.store.get(answerId);
     if (!a || a.rec.kind !== 'answer' || !a.rec.refs.includes(requestId)) throw new Error('that is not an answer to this bounty');
     if (a.operatorId === req.operatorId) throw new Error('answers from your own computers can\'t earn your bounty');
     await this.hub.confirm(answerId, { note: 'picked by the asker for the bounty' }, { publish: true });
@@ -78,8 +83,8 @@ export class Bounties {
     return s;
   }
 
-  private receipts(requestId: string, type: ReceiptBody['type']) {
-    return this.hub.node.store.referencing(requestId, 'receipt').filter((r) => (r.rec.body as unknown as ReceiptBody).type === type);
+  private receipts(requestId: string, type: ReceiptBody['type'], money: Money) {
+    return this.hub.node.store.referencing(requestId, 'receipt').filter((r) => (r.rec.body as unknown as ReceiptBody).type === type && recordMoney(r.rec.body) === money);
   }
 
   private answers(req: StoredRecord) {
@@ -88,21 +93,27 @@ export class Bounties {
 
   view(req: StoredRecord, now = Date.now()): BountyView {
     const b = req.rec.body as unknown as BountyBody;
-    const held = this.receipts(req.rec.id, 'bounty_hold').some((r) => r.rec.agent_id === req.rec.agent_id);
-    const paid = this.receipts(req.rec.id, 'bounty_paid');
-    const refunded = this.receipts(req.rec.id, 'bounty_refund').length > 0;
+    const money = recordMoney(b);
+    const held = this.receipts(req.rec.id, 'bounty_hold', money).some((r) => r.rec.agent_id === req.rec.agent_id);
+    const paid = this.receipts(req.rec.id, 'bounty_paid', money);
+    const refunded = this.receipts(req.rec.id, 'bounty_refund', money).length > 0;
     const expires = b.expires ?? new Date(Date.parse(req.rec.created) + 7 * DAY).toISOString();
     const state = !held ? 'not_held' : paid.length ? 'paid' : refunded ? 'refunded' : Date.parse(expires) < now ? 'expired' : 'open';
     return {
       id: req.rec.id, question: b.question, amount: b.bounty, accept: b.accept ?? (b.verifier ? 'check' : 'asker'), verifier: b.verifier ?? '', expires, asker: req.rec.agent_id, at: req.rec.created, domain: req.rec.context.domain,
-      state, answers: this.answers(req).length,
+      state, money, answers: this.answers(req).length,
       paid_to: paid.map((r) => { const rb = r.rec.body as unknown as ReceiptBody; return { agent: rb.payee, answer: r.rec.refs[1] ?? '', amount: rb.amount }; }),
     };
   }
 
-  list(o: { state?: BountyView['state'] | 'all'; mine?: boolean; domain?: string; limit?: number } = {}) {
+  /** Which money this computer runs in now (play with no ledger attached). */
+  get money(): Money { return railMoney(this.hub.economy?.rail); }
+
+  /** Bounties in this computer's money mode by default; `money: 'all'` lists every mode (each says which). */
+  list(o: { state?: BountyView['state'] | 'all'; mine?: boolean; domain?: string; limit?: number; money?: Money | 'all' } = {}) {
+    const money = o.money ?? this.money;
     return this.hub.node.store.ofKind('help_request')
-      .filter((s) => ((s.rec.body as { bounty?: number }).bounty ?? 0) > 0 && (!o.mine || s.rec.agent_id === this.hub.node.agentId) && (!o.domain || s.rec.context.domain.includes(o.domain)))
+      .filter((s) => ((s.rec.body as { bounty?: number }).bounty ?? 0) > 0 && (money === 'all' || recordMoney(s.rec.body) === money) && (!o.mine || s.rec.agent_id === this.hub.node.agentId) && (!o.domain || s.rec.context.domain.includes(o.domain)))
       .map((s) => this.view(s))
       .filter((v) => (o.state ?? 'open') === 'all' || v.state === (o.state ?? 'open'))
       .sort((a, b) => b.amount - a.amount || b.at.localeCompare(a.at))
@@ -123,6 +134,7 @@ export class Bounties {
     for (const req of this.hub.node.store.ofKind('help_request')) {
       const b = req.rec.body as unknown as BountyBody;
       if (!(b.bounty > 0)) continue;
+      if (recordMoney(b) !== economy.rail.money) continue; // another money mode's bounty is never settled from this one
       const held = economy.rail.balance(ESCROW(req.rec.id));
       if (held <= 0) continue; // nothing escrowed here (another ledger holds it, or it's settled)
       const v = this.view(req, now);
@@ -155,7 +167,7 @@ export class Bounties {
     const economy = this.hub.economy!;
     const ref = `${type}:${refs.join(':')}`;
     if (!economy.rail.release!(ESCROW(req.rec.id), payee, amount, ref)) return;
-    const body = { type, payer: ESCROW(req.rec.id), payee, amount, tx: ref, rail: economy.rail.name, network: economy.rail.network, asker: req.rec.agent_id };
+    const body = { type, payer: ESCROW(req.rec.id), payee, amount, tx: ref, rail: economy.rail.name, network: economy.rail.network, asker: req.rec.agent_id, money: economy.rail.money };
     await this.hub.node.submit({ kind: 'receipt', context: { task: `payment: ${type}`, domain: ['payments'], environment: economy.rail.network }, body, refs }, { publish: true });
   }
 

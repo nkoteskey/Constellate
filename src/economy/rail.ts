@@ -1,6 +1,7 @@
 import { Signer, verifyExternal, peerIdFromPublicKey } from '../core/identity.js';
 import { canonicalBytes, sha256Hex } from '../core/canonical.js';
 import { fromB64, fromHex, toB64 } from '../util/bytes.js';
+import type { Money } from './money.js';
 
 /**
  * Payments. Amounts are integer micro-units of a USD stablecoin (1_000_000 = $1).
@@ -51,6 +52,8 @@ export interface Settlement { tx: string; rail: string; network: string }
 export interface PaymentRail {
   readonly name: string;
   readonly network: string;
+  /** Which money this rail moves (src/economy/money.ts): records it writes carry it, and it only settles records in it. */
+  readonly money: Money;
   settle(m: SignedMandate): Promise<Settlement>;
   balance(account: string): number;
   /**
@@ -65,6 +68,7 @@ export interface PaymentRail {
 export class TestnetLedger implements PaymentRail {
   readonly name = 'testnet-ledger';
   readonly network = 'constellate-testnet';
+  readonly money = 'play' as const;
   private balances = new Map<string, number>();
   private seen = new Set<string>();
   readonly txs: { tx: string; from: string; to: string; amount: number; purpose: string; for_record?: string }[] = [];
