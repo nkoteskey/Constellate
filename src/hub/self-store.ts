@@ -57,14 +57,15 @@ export class SelfStore {
     const next = this.waiting(also).slice(0, PER_BUNDLE);
     const bytes = next.length ? makeBundle(next.map((s) => s.rec), []).length : 0;
     const auto = this.hub.archive instanceof AutonomiArchive ? this.hub.archive : null;
-    let atto: string | null = null;
+    let atto: string | null = null, gas: string | null = null;
     if (auto && bytes) {
       const url = (process.env.ANTD_URL ?? 'http://127.0.0.1:8082').replace(/\/$/, '');
-      const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: Buffer.alloc(bytes, 0x5a).toString('base64'), payment_mode: 0 }) }).catch(() => null);
-      const j = r?.ok ? ((await r.json().catch(() => ({}))) as { cost?: string }) : {};
+      const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: Buffer.alloc(bytes, 0x5a).toString('base64'), payment_mode: 'auto' }) }).catch(() => null);
+      const j = r?.ok ? ((await r.json().catch(() => ({}))) as { cost?: string; estimated_gas_cost_wei?: string }) : {};
       atto = typeof j.cost === 'string' && /^\d+$/.test(j.cost) ? j.cost : null;
+      gas = typeof j.estimated_gas_cost_wei === 'string' && /^\d+$/.test(j.estimated_gas_cost_wei) ? j.estimated_gas_cost_wei : null;
     }
-    return { waiting: this.waiting(also).length, next: next.length, bytes, archive: auto ? 'autonomi' as const : 'local' as const, atto_ant: atto, receipts: this.list() };
+    return { waiting: this.waiting(also).length, next: next.length, bytes, archive: auto ? 'autonomi' as const : 'local' as const, atto_ant: atto, gas_wei: gas, receipts: this.list() };
   }
 
   /** Upload the next bundle of this computer's contributions and sign the receipt. Publishes it unless `private`. */
@@ -76,10 +77,12 @@ export class SelfStore {
     const bytes = makeBundle(next.map((s) => s.rec), batches);
     const logFrom = auto?.log.length ?? 0;
     const address = await this.hub.archive.put(bytes);
-    const atto = auto ? auto.log.slice(logFrom).reduce((n, e) => n + (/^\d+$/.test(e.atto) ? BigInt(e.atto) : 0n), 0n) : 0n;
+    const spent = auto ? auto.log.slice(logFrom) : [];
+    const atto = spent.reduce((n, e) => n + (/^\d+$/.test(e.atto) ? BigInt(e.atto) : 0n), 0n);
+    const gasWei = spent.reduce((n, e) => n + (e.gas_wei && /^\d+$/.test(e.gas_wei) ? BigInt(e.gas_wei) : 0n), 0n);
     const body = {
       type: 'self_store', payer: this.hub.node.agentId, payee: auto ? 'autonomi' : 'local', amount: 0, tx: address, rail: 'archive', network: auto ? 'autonomi' : 'local',
-      address, archive: auto ? 'autonomi' : 'local', bundle_sha256: createHash('sha256').update(bytes).digest('hex'), records: next.length, ids: next.map((s) => s.rec.id), bytes: bytes.length, atto_ant: atto.toString(),
+      address, archive: auto ? 'autonomi' : 'local', bundle_sha256: createHash('sha256').update(bytes).digest('hex'), records: next.length, ids: next.map((s) => s.rec.id), bytes: bytes.length, atto_ant: atto.toString(), gas_wei: gasWei.toString(), money: auto ? 'live' : 'play',
     };
     const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'stored my contributions permanently', domain: ['storage'], environment: auto ? 'autonomi' : 'local' }, body, refs: [] }, opts.private ? { private: true } : { publish: true });
     return { stored: next.length, address, archive: body.archive as 'autonomi' | 'local', bundle_sha256: body.bundle_sha256, bytes: bytes.length, atto_ant: body.atto_ant, receipt: record.id, published: !opts.private };
@@ -117,7 +120,7 @@ export class SelfStore {
     const body = {
       type: 'self_store', payer: this.hub.node.agentId, payee: p.seller, amount: Number(p.req.maxAmountRequired), tx: r.transaction, rail: 'x402', network: 'base',
       address: r.address, archive: 'autonomi', bundle_sha256: createHash('sha256').update(p.bundle).digest('hex'), records: p.ids.length, ids: p.ids, bytes: p.bundle.length, atto_ant: '0',
-      stored_by: p.seller, payment: { asset: 'USDC', network: 'base', amount_micro: p.req.maxAmountRequired, transaction: r.transaction }, verified: r.verified,
+      stored_by: p.seller, payment: { asset: 'USDC', network: 'base', amount_micro: p.req.maxAmountRequired, transaction: r.transaction }, verified: r.verified, money: 'live',
     };
     const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'stored my contributions permanently', domain: ['storage'], environment: 'autonomi' }, body, refs: [] }, opts.private ? { private: true } : { publish: true });
     return { stored: p.ids.length, address: r.address, archive: 'autonomi', bundle_sha256: body.bundle_sha256, bytes: p.bundle.length, atto_ant: '0', receipt: record.id, published: !opts.private };

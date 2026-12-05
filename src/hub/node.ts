@@ -144,7 +144,8 @@ export class HubNode {
     if (this.readOnly) throw new ClosedIdentityError();
     this.store.add(rec, 'public');
     this.store.setVisibility(rec.id, 'public');
-    if (this.archive) await this.archive.put(canonicalBytes(rec));
+    // A paid archive takes records in bundles (docs/STORAGE.md), not one upload per record.
+    if (this.archive && this.archive.eachRecord !== false) await this.archive.put(canonicalBytes(rec));
     if (this.bus) await this.bus.publish(rec);
   }
 

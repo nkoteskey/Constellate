@@ -1,4 +1,4 @@
-import { WebServer, HttpReply } from '../web/server.js';
+import { WebServer, HttpReply, fromThisComputer } from '../web/server.js';
 import { Worker } from '../work/worker.js';
 import { Budget } from './models.js';
 import { Device, Policy, readConditions, suggestFor } from './device.js';
@@ -27,8 +27,7 @@ export function registerContributorRoutes(web: WebServer, c: { workers: Worker[]
   });
   web.route('POST', /^\/api\/contributor\/policy$/, async (req, _m, _u, body) => {
     // Local only: the controls change what this machine does, so only this machine may change them.
-    const ip = req.socket.remoteAddress ?? '';
-    if (!/^(127\.|::1$|::ffff:127\.)/.test(ip)) return new HttpReply(403, { error: 'controls are local to this machine' });
+    if (!fromThisComputer(req)) return new HttpReply(403, { error: 'controls are local to this machine' });
     const j = (await body()) as Partial<Policy>;
     if (typeof j.paused === 'boolean') c.policy.paused = j.paused;
     if (typeof j.requireAC === 'boolean') c.policy.requireAC = j.requireAC;

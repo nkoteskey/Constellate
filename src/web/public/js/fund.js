@@ -11,7 +11,7 @@ export async function fundCard(slot) {
   const f = await api('/api/fund').catch(() => null);
   if (!f) { slot.remove(); return; }
   const L = f.library;
-  const play = f.network === 'constellate-credit:play';
+  const play = (f.money ?? 'play') === 'play';
   const week = f.last_week;
   slot.innerHTML = `<div class="card" style="margin:0 0 18px">
     <div class="spread"><div class="eyebrow">Keep the library permanent</div>${f.can_give ? '<button class="btn sm" id="fund-give">Give</button>' : ''}</div>
@@ -32,7 +32,7 @@ export async function fundCard(slot) {
   const g = $('#fund-give', slot);
   if (g) g.onclick = () => {
     const el = sheet(`<div class="spread"><div class="eyebrow">Give to the storage fund</div><button class="btn ghost sm" data-close>Close</button></div>
-      <p class="muted" style="font-size:13.5px">You have ${usd(f.my_balance)}${play ? ' of play money' : ''}. Give to the fund in general, or name a topic to make sure everything public in it is kept for good.</p>
+      <p class="muted" style="font-size:13.5px">You have ${usd(f.my_balance)}${play ? ' of play money' : f.money === 'test' ? ' of test money' : ''}. Give to the fund in general, or name a topic to make sure everything public in it is kept for good.</p>
       <form id="fund-form" class="stack">
         <div class="row"><label>Amount ($)<input class="field" id="fund-usd" type="number" min="0.5" step="0.5" value="5" required></label>
         <label>Topic (optional)<input class="field" id="fund-topic" maxlength="48" placeholder="e.g. rust, x0x, antibiotics"></label></div>

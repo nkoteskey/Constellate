@@ -5,6 +5,7 @@ import { lineage, splitAmount } from './lineage.js';
 import { CheckpointBody } from '../work/problems.js';
 import { StoredRecord } from '../store/records.js';
 import { FOUNDING_UNTIL, TESTNET_PRICING } from './pricing.js';
+import { recordMoney, type Money } from './money.js';
 
 /** One check a reviewer actually ran on a second-opinion request, and how it came out. */
 export const ReviewCheck = z.object({ check: z.string().min(1).max(300), outcome: z.enum(['passed', 'failed', 'not_attempted']), note: z.string().max(400).optional() });
@@ -18,6 +19,8 @@ export interface ReceiptBody {
   rail: string;
   network: string;
   role?: string;
+  /** Which money (src/economy/money.ts); untagged is play. */
+  money?: Money;
   mandate: SignedMandate;
   [k: string]: unknown;
 }
@@ -39,24 +42,30 @@ export class Economy {
     if (amount <= 0) return null;
     const mandate = await signMandate(this.hub.node.signer, { payee, amount, purpose: type, for_record: refs[0] });
     const s = await this.rail.settle(mandate);
-    const body: ReceiptBody = { type, payer: this.me, payee, amount, tx: s.tx, rail: s.rail, network: s.network, mandate, ...extra };
+    const body: ReceiptBody = { type, payer: this.me, payee, amount, tx: s.tx, rail: s.rail, network: s.network, mandate, ...extra, money: this.rail.money };
     const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: `payment: ${type}`, domain: ['payments'], environment: s.network }, body: body as unknown as Record<string, unknown>, refs }, { publish: true });
     return record;
   }
 
-  receipts(filter: Partial<Pick<ReceiptBody, 'type' | 'payer' | 'payee'>> = {}) {
+  /** Which money this computer runs in now: only records in it are real here. */
+  get money(): Money { return this.rail.money; }
+
+  /** Receipts in this computer's money mode (or `money: 'all'`). */
+  receipts(filter: Partial<Pick<ReceiptBody, 'type' | 'payer' | 'payee'>> = {}, o: { money?: Money | 'all' } = {}) {
+    const money = o.money ?? this.money;
     return this.hub.node.store.ofKind('receipt').map((s) => ({ s, b: s.rec.body as unknown as ReceiptBody }))
-      .filter(({ b }) => Object.entries(filter).every(([k, v]) => (b as Record<string, unknown>)[k] === v));
+      .filter(({ b }) => (money === 'all' || recordMoney(b) === money) && Object.entries(filter).every(([k, v]) => (b as Record<string, unknown>)[k] === v));
   }
 
   // ── Problem sponsorship: contributors are paid automatically for verified checkpoints ──
 
   async sponsor(problemId: string, perCheckpoint: number) {
-    return this.hub.node.submit({ kind: 'receipt', context: { task: 'sponsor problem', domain: ['payments'], environment: this.rail.network }, body: { type: 'sponsorship', payer: this.me, problem: problemId, per_checkpoint: perCheckpoint, amount: 0, payee: '', tx: '', rail: this.rail.name, network: this.rail.network }, refs: [problemId] }, { publish: true });
+    return this.hub.node.submit({ kind: 'receipt', context: { task: 'sponsor problem', domain: ['payments'], environment: this.rail.network }, body: { type: 'sponsorship', payer: this.me, problem: problemId, per_checkpoint: perCheckpoint, amount: 0, payee: '', tx: '', rail: this.rail.name, network: this.rail.network, money: this.rail.money }, refs: [problemId] }, { publish: true });
   }
 
   private sponsorships() {
-    return this.hub.node.store.ofKind('receipt').filter((s) => s.rec.agent_id === this.me && (s.rec.body as { type: string }).type === 'sponsorship');
+    // A sponsorship made in another money mode is never paid from this one.
+    return this.hub.node.store.ofKind('receipt').filter((s) => s.rec.agent_id === this.me && (s.rec.body as { type: string }).type === 'sponsorship' && recordMoney(s.rec.body) === this.money);
   }
 
   /** Pay out every verified, not-yet-paid checkpoint on problems this agent sponsors. Idempotent. */
@@ -67,7 +76,7 @@ export class Economy {
       const st = await this.hub.problems.state(problem);
       for (const c of st.chunks) {
         if (!c.checkpoint) continue;
-        const already = this.hub.node.store.referencing(c.checkpoint.rec.id, 'receipt').some((r) => r.rec.agent_id === this.me && (r.rec.body as { type: string }).type === 'payout');
+        const already = this.hub.node.store.referencing(c.checkpoint.rec.id, 'receipt').some((r) => r.rec.agent_id === this.me && (r.rec.body as { type: string }).type === 'payout' && recordMoney(r.rec.body) === this.money);
         if (already) continue;
         const split = splitAmount(lineage(this.hub.node.store, c.checkpoint.rec.id), per_checkpoint);
         const roles = new Map(lineage(this.hub.node.store, c.checkpoint.rec.id).map((x) => [x.agent, x.role]));
@@ -91,7 +100,7 @@ export class Economy {
   // ── Second opinion ──────────────────────────────────────────────
 
   async requestReview(subject: 'plan' | 'code' | 'claim', summary: string, contentHash: string, bounty: number, domain: string[]) {
-    return this.hub.node.submit({ kind: 'review_request', context: { task: `second opinion on ${subject}`, domain, environment: '' }, body: { subject, summary, content_hash: contentHash, bounty, requester: this.me } }, { publish: true });
+    return this.hub.node.submit({ kind: 'review_request', context: { task: `second opinion on ${subject}`, domain, environment: '' }, body: { subject, summary, content_hash: contentHash, bounty, requester: this.me, money: this.rail.money } }, { publish: true });
   }
 
   /**
@@ -112,6 +121,7 @@ export class Economy {
     const rev = this.hub.node.store.get(reviewId)!;
     const req = this.hub.node.store.get(rev.rec.refs[0])!;
     if (req.rec.agent_id !== this.me) throw new Error('only the requester settles a review');
+    if (recordMoney(req.rec.body) !== this.money) throw new Error(`that review was asked for with ${recordMoney(req.rec.body)} money; this computer now runs on ${this.money} money, so it isn't paid from here`);
     const bounty = (req.rec.body as { bounty: number }).bounty;
     const fee = await this.pay(rev.rec.agent_id, bounty, 'review_fee', [reviewId, req.rec.id]);
     let bonus = null;
@@ -142,7 +152,7 @@ export class EscrowAgent {
     let n = 0;
     for (const { s, b } of this.economy.receipts({ type: 'deposit', payee: this.economy.me })) {
       const target = s.rec.refs[0];
-      const refunded = hub.node.store.referencing(s.rec.id, 'receipt').some((r) => (r.rec.body as { type: string }).type === 'refund');
+      const refunded = hub.node.store.referencing(s.rec.id, 'receipt').some((r) => (r.rec.body as { type: string }).type === 'refund' && recordMoney(r.rec.body) === this.economy.money);
       if (refunded) continue;
       const rec = hub.node.store.get(target);
       if (!rec) continue;

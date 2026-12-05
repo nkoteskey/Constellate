@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { createRequire } from 'node:module';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -8,6 +8,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { Hub } from '../../src/hub/hub.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { LocalArchive } from '../../src/store/archive.js';
+import { unstoredFile } from '../../src/economy/storage-market.js';
 import { addressFromPublicKey } from '../../src/economy/evm.js';
 import { Facilitator, digest, paymentProblem, recoverAuthorizer, requirements, signAuthorization, authorization, type PaymentPayload } from '../../src/economy/x402-base.js';
 import { cdpJwt, onrampUrl, parseCdpKey } from '../../src/economy/onramp.js';
@@ -15,7 +16,7 @@ import { WebServer } from '../../src/web/server.js';
 import { registerAppRoutes } from '../../src/web/app.js';
 
 /**
- * Store for others (src/economy/storage-market.ts), x402 on Base (src/economy/x402-base.ts), card purchases
+ * Store for others (src/economy/storage-market.ts), x402 on Base (src/economy/x402-base.ts), Coinbase Onramp purchases
  * (src/economy/onramp.ts) and the passkey wallet (js/evm-wallet.js): a computer with ANT stores other people's
  * contributions for USDC, the buyer signs one exact authorization in their own wallet, and nobody holds anyone's
  * money in between.
@@ -25,12 +26,13 @@ const ctx = { task: 'a task', domain: ['ci'], environment: 'node 22' };
 const failure = (i: number) => ({ kind: 'failure' as const, context: ctx, body: { approach: `approach ${i}`, outcome: 'error', error_summary: `broke ${i}`, confidence: 0.6 } });
 
 /** A stand-in x402 facilitator that records what it was asked. */
-function fakeFacilitator(opts: { valid?: boolean; settle?: boolean } = {}) {
+function fakeFacilitator(opts: { valid?: boolean; settle?: boolean; settleTimesOut?: boolean } = {}) {
   const calls: { path: string; body: any }[] = [];
   const f = (async (url: string, init: { body: string }) => {
     const path = new URL(url).pathname;
     calls.push({ path, body: JSON.parse(init.body) });
     if (path === '/verify') return new Response(JSON.stringify({ isValid: opts.valid ?? true, invalidReason: opts.valid === false ? 'insufficient_funds' : undefined }), { status: 200 });
+    if (opts.settleTimesOut) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
     return new Response(JSON.stringify({ success: opts.settle ?? true, transaction: '0x' + 'cd'.repeat(32), network: 'base' }), { status: 200 });
   }) as unknown as typeof fetch;
   return { fac: new Facilitator('https://facilitator.example', f), calls };
@@ -81,7 +83,7 @@ describe('storing for others', () => {
     // The person's wallet signs the typed data (here, the same key in Node).
     const r = await buyer.selfStore.marketPay(q.id, signAuthorization(q.typed_data.message, sk));
     expect(r).toMatchObject({ stored: 3, archive: 'autonomi', published: true });
-    expect(calls.map((c) => c.path)).toEqual(['/verify', '/settle']); // checked, uploaded, then settled
+    expect(calls.map((c) => c.path)).toEqual(['/verify', '/settle']); // checked, settled, then uploaded
     expect(calls[1].body.paymentRequirements).toMatchObject({ scheme: 'exact', network: 'base', payTo, maxAmountRequired: '10000' });
     const receipt = buyer.node.store.get(r.receipt)!.rec.body as Record<string, any>;
     expect(receipt).toMatchObject({ type: 'self_store', stored_by: seller.node.agentId, verified: true, payment: { asset: 'USDC', network: 'base', amount_micro: '10000', transaction: '0x' + 'cd'.repeat(32) } });
@@ -102,7 +104,74 @@ describe('storing for others', () => {
   });
 });
 
-describe('buying USDC by card (Coinbase Onramp)', () => {
+describe('storing for others: the buyer pays before the seller pays for the upload', () => {
+  /** A seller whose archive counts its uploads and can say a bundle doesn't fit today's caps or fail to upload. */
+  const restore: (() => void)[] = [];
+  afterEach(() => { for (const r of restore.splice(0)) r(); });
+  async function market(facOpts: { settle?: boolean; settleTimesOut?: boolean }, archiveOpts: { fits?: boolean; putFails?: boolean } = {}) {
+    const home = mkdtempSync(join(tmpdir(), 'market-order-'));
+    const was = process.env.CONSTELLATE_HOME;
+    process.env.CONSTELLATE_HOME = home; // where the unstored-sales list goes; put back after each test
+    restore.push(() => { if (was === undefined) delete process.env.CONSTELLATE_HOME; else process.env.CONSTELLATE_HOME = was; });
+    const shared = new LocalArchive(join(home, 'autonomi'));
+    const puts: string[] = []; let armed = false; // failures start once the buyer pays
+    const sellerArchive = Object.assign(Object.create(shared), {
+      fits: async () => (archiveOpts.fits === false ? { ok: false as const, reason: 'today\'s storage budget would be exceeded' } : { ok: true as const }),
+      put: async (b: Uint8Array) => { puts.push('put'); if (armed && archiveOpts.putFails) throw new Error('antd went away'); return shared.put(b); },
+    });
+    const seller = new Hub({ signer: LocalSigner.generate(), preview: false, archive: sellerArchive });
+    const buyer = new Hub({ signer: LocalSigner.generate(), preview: false, archive: shared });
+    const { fac, calls } = fakeFacilitator(facOpts);
+    seller.market.facilitator = fac;
+    const hubs = new Map([[seller.node.agentId, seller], [buyer.node.agentId, buyer]]);
+    for (const [id, h] of hubs) h.market.transport = { send: async (to, msg) => { setTimeout(() => hubs.get(to)!.market.handle(id, Buffer.from(JSON.stringify(msg)).toString('base64')), 1); } };
+    buyer.node.ingest(seller.node.store.get(await seller.market.offer({ price_micro_usdc_per_mb: 50_000, min_micro_usdc: 10_000, max_bytes: 65536, pay_to: '0x' + '22'.repeat(20), network: 'base' }))!.rec);
+    await buyer.node.submit(failure(1), { publish: true });
+    const sk = secp256k1.utils.randomSecretKey(), payer = addressFromPublicKey(secp256k1.getPublicKey(sk, false));
+    const q = await buyer.selfStore.marketQuote(seller.node.agentId, payer);
+    puts.length = 0; armed = true; // count only what the payment leads to
+    const pay = () => buyer.selfStore.marketPay(q.id, signAuthorization(q.typed_data.message, sk));
+    return { pay, calls, puts, payer };
+  }
+  const unstored = () => (existsSync(unstoredFile()) ? readFileSync(unstoredFile(), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+  it('a payment that doesn’t settle: nothing is uploaded, nothing paid for storage', async () => {
+    const m = await market({ settle: false });
+    await expect(m.pay()).rejects.toThrow(/the payment didn’t settle.*nothing was stored/);
+    expect(m.calls.map((c) => c.path)).toEqual(['/verify', '/settle']);
+    expect(m.puts).toEqual([]);
+    expect(unstored()).toEqual([]);
+  });
+
+  it('a settle that times out is unknown, not “didn’t settle”: nothing is uploaded, and the sale is noted to check', async () => {
+    const m = await market({ settleTimesOut: true });
+    await expect(m.pay()).rejects.toThrow(/outcome is unknown.*check on Base whether the authorization with nonce 0x[0-9a-f]{64}.*nothing was stored/);
+    expect(m.puts).toEqual([]);
+    expect(unstored()).toEqual([expect.objectContaining({ status: 'settle_unknown', payer: m.payer, transaction: '', bytes: expect.any(Number), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })]);
+  });
+
+  it('an upload that wouldn’t fit today’s caps: refused before the payment settles', async () => {
+    const m = await market({}, { fits: false });
+    await expect(m.pay()).rejects.toThrow(/can’t store it today.*nothing was charged/);
+    expect(m.calls.map((c) => c.path)).toEqual(['/verify']); // never settled
+    expect(m.puts).toEqual([]);
+  });
+
+  it('an upload that fails after settling says plainly it was paid but not stored', async () => {
+    const m = await market({}, { putFails: true });
+    await expect(m.pay()).rejects.toThrow(/paid \(transaction 0x(cd){32}\) but not stored: antd went away/);
+    expect(m.calls.map((c) => c.path)).toEqual(['/verify', '/settle']);
+    expect(m.puts).toEqual(['put']);
+    // Written down on the storing computer, so its owner can settle up with the buyer.
+    const [sale] = unstored();
+    expect(sale).toMatchObject({ status: 'paid_not_stored', transaction: '0x' + 'cd'.repeat(32), payer: m.payer, reason: 'antd went away' });
+    expect(statSync(unstoredFile()).mode & 0o777).toBe(0o600); // only this user account can read it
+    expect(sale.bytes).toBeGreaterThan(0);
+    expect(Date.parse(sale.at)).not.toBeNaN();
+  });
+});
+
+describe('buying USDC with a Coinbase account (Coinbase Onramp)', () => {
   it('signs the CDP request with the stored Ed25519 key and returns only a Coinbase page', async () => {
     const seed = ed25519.utils.randomSecretKey(), pub = ed25519.getPublicKey(seed);
     const stored = JSON.stringify({ id: 'key-123', privateKey: Buffer.concat([Buffer.from(seed), Buffer.from(pub)]).toString('base64') });
@@ -119,11 +188,14 @@ describe('buying USDC by card (Coinbase Onramp)', () => {
     const ok = (async (_u: string, init: { body: string; headers: Record<string, string> }) => { sent = { body: JSON.parse(init.body), auth: init.headers.authorization }; return new Response(JSON.stringify({ session: { onrampUrl: 'https://pay.coinbase.com/buy?sessionToken=abc' } }), { status: 200 }); }) as unknown as typeof fetch;
     const addr = '0x' + '11'.repeat(20);
     expect(await onrampUrl(stored, addr, 5, ok)).toBe('https://pay.coinbase.com/buy?sessionToken=abc');
+    // Exactly these fields: no redirectUrl, so the Coinbase page works when the app runs on 127.0.0.1.
     expect(sent.body).toEqual({ destinationAddress: addr, destinationNetwork: 'base', purchaseCurrency: 'USDC', paymentAmount: '5.00', paymentCurrency: 'USD' });
     expect(sent.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     const evil = (async () => new Response(JSON.stringify({ session: { onrampUrl: 'https://pay.example.com/steal' } }), { status: 200 })) as unknown as typeof fetch;
     await expect(onrampUrl(stored, addr, 5, evil)).rejects.toThrow(/didn’t return a purchase page/);
     await expect(onrampUrl(undefined, addr, 5, ok)).rejects.toThrow(/Coinbase Developer Platform key/);
+    await expect(onrampUrl(undefined, addr, 5, ok)).rejects.toThrow(/Coinbase account/);
+    await expect(onrampUrl(undefined, addr, 5, ok)).rejects.not.toThrow(/card/);
   });
 });
 

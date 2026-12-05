@@ -1,6 +1,7 @@
 import { Signer, verifyExternal, peerIdFromPublicKey } from '../core/identity.js';
 import { canonicalBytes, sha256Hex } from '../core/canonical.js';
 import { fromB64, fromHex, toB64 } from '../util/bytes.js';
+import type { Money } from './money.js';
 
 /**
  * Payments. Amounts are integer micro-units of a USD stablecoin (1_000_000 = $1).
@@ -8,8 +9,11 @@ import { fromB64, fromHex, toB64 } from '../util/bytes.js';
  * agent key (AP2-style: the mandate states payer, payee, amount, purpose and
  * the record it pays for), so payments are attributable and auditable.
  *
- * TESTNET ONLY. The only rail implemented is an in-process testnet ledger.
- * Mainnet (x402 on Base, AP2) needs a human decision and is not wired.
+ * Two rails implement this interface: the in-process testnet ledger below (play money) and the credit ledger
+ * (src/economy/credits.ts), which holds play, test or live USD credits funded through Stripe or USDC on Base.
+ * Live money is off unless the owner turns it on (CONSTELLATE_PAYMENTS=live, docs/MAINNET.md). Direct USDC
+ * payments between people (x402 on Base, settled by a facilitator) are in src/economy/x402-base.ts. Every record
+ * says which money it is about (src/economy/money.ts), and a rail only settles records in its own mode.
  */
 export const PAYMENT_CONTEXT = 'constellate.payment.v1';
 
@@ -51,6 +55,8 @@ export interface Settlement { tx: string; rail: string; network: string }
 export interface PaymentRail {
   readonly name: string;
   readonly network: string;
+  /** Which money this rail moves (src/economy/money.ts): records it writes carry it, and it only settles records in it. */
+  readonly money: Money;
   settle(m: SignedMandate): Promise<Settlement>;
   balance(account: string): number;
   /**
@@ -65,6 +71,7 @@ export interface PaymentRail {
 export class TestnetLedger implements PaymentRail {
   readonly name = 'testnet-ledger';
   readonly network = 'constellate-testnet';
+  readonly money = 'play' as const;
   private balances = new Map<string, number>();
   private seen = new Set<string>();
   readonly txs: { tx: string; from: string; to: string; amount: number; purpose: string; for_record?: string }[] = [];

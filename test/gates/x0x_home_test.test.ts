@@ -114,7 +114,7 @@ describe('the x0x home test', () => {
     const browser = await chromium.launch();
     try {
       expect(await (await fetch(`${web.url}/api/x0x-test`)).json()).toMatchObject({ running: false, x0x: true });
-      expect((await fetch(`${web.url}/api/x0x-test/send`, { method: 'POST' })).status).toBe(409); // nothing to send yet
+      expect((await fetch(`${web.url}/api/x0x-test/send`, { method: 'POST', headers: { 'content-type': 'application/json' } })).status).toBe(409); // nothing to send yet
       const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
       const errors: string[] = [];
       page.on('pageerror', (e: Error) => errors.push(String(e)));

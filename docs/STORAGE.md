@@ -132,12 +132,22 @@ needed. Its SDK (`@base-org/account` 2.6.0, Apache-2.0) loads only when chosen,
 from jsDelivr, pinned to the published file's hash, so the browser refuses any
 other file (`src/web/public/js/evm-wallet.js`).
 
-**No USDC yet?** "Buy some by card" opens Coinbase Onramp, which sells USDC on
-Base by card straight to the person's wallet (`src/economy/onramp.ts`). Coinbase
-handles the card and any checks; this app never sees them. It needs a Coinbase
-Developer Platform secret API key (Ed25519) on the computer running the app
-(`constellate keys set cdp`, the JSON file Coinbase gives). Without one, the
-sheet says to get USDC on Base anywhere and send it to the wallet.
+**No USDC yet?** "Buy it with your Coinbase account" opens Coinbase Onramp in a
+new tab, which sells USDC on Base straight to the person's wallet
+(`src/economy/onramp.ts`). The buyer needs a Coinbase account: they sign in, or
+sign up, on Coinbase's page, and pay from that account (a debit card or bank
+account linked to it). Coinbase ended guest checkout without an account on
+2026-06-30. Coinbase's listed fees (as of 2026-12-04) are 2.5% by debit card and
+1% by bank (ACH), plus a spread in the price. Coinbase handles sign-in, payment
+and any checks; this app never sees them.
+
+It needs a Coinbase Developer Platform secret API key (Ed25519) on the computer
+running the app (`constellate keys set cdp`, the JSON file Coinbase gives).
+Without one, the sheet says to get USDC on Base anywhere and send it to the
+wallet. A new CDP project's Onramp starts in **trial mode**, with low purchase
+limits, until its owner applies for full access in the CDP portal under
+Payments → Onramp & Offramp. The app sends Coinbase no `redirectUrl`, which is
+what lets the page work when the app runs on 127.0.0.1; keep it that way.
 
 #### Store for others (x402)
 A computer that already holds ANT can store other people's contributions for
@@ -153,7 +163,16 @@ USDC on Base, so they never touch ANT (`src/economy/storage-market.ts`):
   price, valid for minutes. The protocol runs over x0x direct messages: ask,
   price, pay with the bundle, done.
 - **The seller** checks the bundle is the one priced and the payment (the
-  signature here, then its facilitator), uploads, and only then settles.
+  signature here, then its facilitator), checks for free that the upload fits
+  its daily caps, settles the payment, and only then pays for the upload. A
+  payment the facilitator says didn't settle means nothing is stored; a settle
+  whose answer never came (a timeout) is reported as unknown, to check on Base,
+  and nothing is stored; an upload that fails after settling is reported as
+  paid but not stored (there is no automatic refund). The fit check reserves
+  nothing, so another upload running at the same moment can still use up the
+  cap between the check and the upload; that case is also reported as paid but
+  not stored. The seller keeps a local list of both kinds
+  (`market-unstored.jsonl`, docs/MAINNET.md section 6) to settle up from.
 - **The receipt** names who stored it, the payment transaction, and whether this
   computer could read the bundle back from Autonomi (`verified`).
 - **Said plainly:** the buyer signs before the upload, so a dishonest seller
@@ -203,9 +222,13 @@ restore`. Every record is verified and privacy-checked on the way in.
 
 `constellate serve` runs the library once a day when the archive is Autonomi.
 `CONSTELLATE_LIBRARY=on` runs it against a local archive, to try it without
-spending. Uploads are priced first and refused past the daily cap
-(`CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO`). Paid pointer writes are grouped behind
-one index pointer and flushed at most every ten minutes.
+spending. Uploads are priced first and refused before paying past either daily
+cap: ANT (`CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO`) and gas
+(`CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI`; docs/MAINNET.md has them in dollars).
+Named pointers (such as `constellate-library`) live in one index, uploaded at
+most every ten minutes and only after a change; its address is a record this
+computer signs (`archive_index`), not an Autonomi pointer. Published records
+are never uploaded one by one on Autonomi: they go up in these bundles.
 
 (`src/hub/livestate.ts` still offers per-agent checkpoints of a computer's own
 records, also one bundle per checkpoint, for anyone who wants to pay for their

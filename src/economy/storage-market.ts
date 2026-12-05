@@ -1,4 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { Hub } from '../hub/hub.js';
 import { isAddress } from './evm.js';
@@ -16,7 +19,10 @@ import { authorization, paymentProblem, requirements, typedData, type Authorizat
  *                                                                  in the buyer's own wallet)
  *   seller → buyer   store.done   { id, address, transaction }     or store.failed { id, reason }
  * The seller checks the bundle matches what was priced and the payment (here, then with its x402 facilitator),
- * uploads, and only then settles. The buyer's receipt names who stored it and the payment transaction, and says
+ * checks for free that the upload fits its daily caps, settles, and only then pays for the upload, so nobody stores
+ * for free; an upload that fails after settling is reported as paid but not stored, and a settle whose answer never
+ * came (a timeout) as unknown, to check on chain. Both are written to market-unstored.jsonl in this computer's home
+ * (`unstoredFile`) so the owner can settle up with the buyer. The buyer's receipt names who stored it and the payment transaction, and says
  * whether this computer could read the bundle back from Autonomi; anyone who can read it later can check it.
  *
  * Trust, said plainly: the buyer signs before the upload, so a dishonest seller could take a small payment and
@@ -36,6 +42,9 @@ export type OfferBody = z.infer<typeof OfferBody>;
 
 export interface Transport { send(agentId: string, msg: Record<string, unknown>): Promise<void> }
 type Msg = { t: string; id: string; [k: string]: unknown };
+
+/** This computer's local list of sales that may have been paid but weren't stored (one JSON line each; never published). */
+export const unstoredFile = () => join(process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate'), 'market-unstored.jsonl');
 
 export const priceOf = (o: OfferBody, bytes: number) => BigInt(Math.max(o.min_micro_usdc, Math.ceil((bytes / 1e6) * o.price_micro_usdc_per_mb)));
 
@@ -104,17 +113,38 @@ export class StorageMarket {
       if (local) return reply({ t: 'store.failed', reason: local });
       const v = await this.facilitator!.verify(payment, ask.req).catch((e) => ({ valid: false, reason: (e as Error).message }));
       if (!v.valid) return reply({ t: 'store.failed', reason: `payment not valid: ${v.reason ?? 'refused'}` });
-      const address = await this.hub.archive.put(new Uint8Array(bundle));
-      const s = await this.facilitator!.settle(payment, ask.req).catch((e) => ({ ok: false, transaction: '', reason: (e as Error).message }));
-      if (!s.ok) return reply({ t: 'store.failed', reason: `stored, but the payment didn’t settle: ${s.reason ?? 'refused'}` });
+      // The buyer's payment settles before this computer pays for the upload, so nobody stores for free. First a free
+      // check that the upload fits today's caps, so a payment isn't taken for an upload that would be refused.
+      const fits = this.hub.archive.fits ? await this.hub.archive.fits(new Uint8Array(bundle)) : { ok: true as const };
+      if (!fits.ok) return reply({ t: 'store.failed', reason: `this computer can’t store it today (${fits.reason}); nothing was charged` });
+      const auth: Partial<Authorization> = payment?.payload?.authorization ?? {};
+      const note = (status: 'settle_unknown' | 'paid_not_stored', transaction: string, reason: string) => {
+        const line = { at: new Date().toISOString(), status, buyer: sender, payer: auth.from, amount_micro_usdc: auth.value, nonce: auth.nonce, transaction, bytes: ask.bytes, sha256: ask.sha256, reason };
+        try { mkdirSync(dirname(unstoredFile()), { recursive: true }); appendFileSync(unstoredFile(), JSON.stringify(line) + '\n', { mode: 0o600 }); }
+        catch (e) { console.error(`market: couldn't record an unstored sale (${(e as Error).message}): ${JSON.stringify(line)}`); }
+      };
+      // A facilitator that answers "not settled" settled nothing. One that never answered (a timeout, a dropped
+      // connection, a 5xx) may have sent the transfer anyway: that is unknown, not "didn't settle".
+      let s: { ok: boolean; transaction: string; reason: string | null };
+      try { s = await this.facilitator!.settle(payment, ask.req); } catch (e) {
+        const why = (e as Error).message;
+        note('settle_unknown', '', why);
+        return reply({ t: 'store.failed', reason: `the payment’s outcome is unknown (${why}): check on Base whether the authorization with nonce ${auth.nonce} from ${auth.from} was used before paying again; nothing was stored` });
+      }
+      if (!s.ok) return reply({ t: 'store.failed', reason: `the payment didn’t settle (${s.reason ?? 'refused'}); nothing was stored` });
+      let address: string;
+      try { address = await this.hub.archive.put(new Uint8Array(bundle)); } catch (e) {
+        note('paid_not_stored', s.transaction, (e as Error).message);
+        return reply({ t: 'store.failed', reason: `paid (transaction ${s.transaction}) but not stored: ${(e as Error).message}. Ask the storing computer about it.` });
+      }
       return reply({ t: 'store.done', address, transaction: s.transaction });
     }
   }
 
-  private ask(seller: string, msg: Record<string, unknown>, ms: number): Promise<Msg> {
+  private ask(seller: string, msg: Record<string, unknown>, ms: number, silence = 'the storing computer didn’t answer'): Promise<Msg> {
     const id = String(msg.id);
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { this.waiting.delete(id); reject(new Error('the storing computer didn’t answer')); }, ms);
+      const t = setTimeout(() => { this.waiting.delete(id); reject(new Error(silence)); }, ms);
       this.waiting.set(id, (m) => { clearTimeout(t); resolve(m); });
       this.transport!.send(seller, msg).catch((e) => { clearTimeout(t); this.waiting.delete(id); reject(e); });
     });
@@ -137,7 +167,9 @@ export class StorageMarket {
   /** Buyer, step 2: send the bundle with the signed authorization; returns where it was stored. */
   async pay(seller: string, id: string, bundle: Uint8Array, req: Requirements, auth: Authorization, signature: string) {
     const payment: PaymentPayload = { x402Version: 1, scheme: 'exact', network: 'base', payload: { signature, authorization: auth } };
-    const m = await this.ask(seller, { t: 'store.pay', id, bundle: Buffer.from(bundle).toString('base64'), payment }, 180_000);
+    // Once the authorization is sent the seller may settle it, so no answer means the payment's outcome is unknown.
+    const m = await this.ask(seller, { t: 'store.pay', id, bundle: Buffer.from(bundle).toString('base64'), payment }, 180_000,
+      `the storing computer didn’t answer, so the payment’s outcome is unknown: check on Base whether the authorization with nonce ${auth.nonce} from ${auth.from} was used before paying again`);
     if (m.t !== 'store.done') throw new Error(String(m.reason ?? 'not stored'));
     // Check it ourselves where we can read Autonomi; otherwise say it isn't checked yet.
     const back = await this.hub.archive.get(String(m.address)).catch(() => null);

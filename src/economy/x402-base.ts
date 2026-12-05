@@ -1,9 +1,13 @@
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { utf8 } from '../util/bytes.js';
 import { addressFromPublicKey, isAddress, normalize } from './evm.js';
 import { USDC_BASE, BASE } from './topup.js';
+import { cdpJwt, parseCdpKey } from './onramp.js';
+import { KeyVault } from '../contributor/keyvault.js';
 
 /**
  * x402 "exact" payments in USDC on Base, the standard way (x402 v1): the payer signs an EIP-3009
@@ -76,11 +80,15 @@ export function paymentProblem(p: PaymentPayload, r: Requirements, now = Math.fl
   return null;
 }
 
+/** Extra request headers for a facilitator: fixed, or made fresh for each call (a short-lived signed token). */
+export type FacilitatorHeaders = Record<string, string> | ((path: string) => Record<string, string>);
+
 /** An x402 facilitator (x402 v1 HTTP API): it verifies and settles the authorization on Base. */
 export class Facilitator {
-  constructor(readonly url: string, private readonly f: typeof fetch = fetch, private readonly headers: Record<string, string> = {}) {}
+  constructor(readonly url: string, private readonly f: typeof fetch = fetch, private readonly headers: FacilitatorHeaders = {}) {}
   private async post(path: string, body: unknown) {
-    const r = await this.f(`${this.url.replace(/\/$/, '')}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...this.headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    const extra = typeof this.headers === 'function' ? this.headers(path) : this.headers;
+    const r = await this.f(`${this.url.replace(/\/$/, '')}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...extra }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
     const j = await r.json().catch(() => ({})) as any;
     if (!r.ok) throw new Error(`facilitator ${path} answered ${r.status}${j.error ? `: ${j.error}` : ''}`);
     return j;
@@ -89,8 +97,35 @@ export class Facilitator {
   async settle(p: PaymentPayload, r: Requirements) { const j = await this.post('/settle', { x402Version: 1, paymentPayload: p, paymentRequirements: r }); return { ok: !!j.success, transaction: String(j.transaction ?? ''), reason: j.errorReason ?? null }; }
 }
 
-/** The facilitator configured on this computer (CONSTELLATE_X402_FACILITATOR), only with real payments on. */
-export function facilitatorFromEnv(env = process.env): Facilitator | null {
-  if (env.CONSTELLATE_PAYMENTS !== 'live' || !env.CONSTELLATE_X402_FACILITATOR) return null;
-  return new Facilitator(env.CONSTELLATE_X402_FACILITATOR);
+/**
+ * Coinbase Developer Platform's hosted x402 facilitator (docs.cdp.coinbase.com/x402, read 2026-12-04): POST /verify
+ * and /settle under this base, each with a Bearer JWT signed by a CDP secret API key, made exactly as for Onramp
+ * (src/economy/onramp.ts) with the uri claim "POST api.cdp.coinbase.com/platform/v2/x402/<verify|settle>".
+ */
+export const CDP_X402 = { host: 'api.cdp.coinbase.com', path: '/platform/v2/x402' };
+export const CDP_X402_URL = `https://${CDP_X402.host}${CDP_X402.path}`;
+
+/** A fresh CDP Bearer token for each facilitator call, from the key stored with `constellate keys set cdp`. */
+export function cdpFacilitatorHeaders(secret: (name: string) => string | undefined): (path: string) => Record<string, string> {
+  return (path) => {
+    let stored: string | undefined;
+    try { stored = secret('cdp'); } catch { stored = undefined; }
+    if (!stored) throw new Error('CONSTELLATE_X402_FACILITATOR=cdp needs a Coinbase Developer Platform secret API key on this computer: constellate keys set cdp (or set the facilitator to another URL)');
+    return { authorization: `Bearer ${cdpJwt(parseCdpKey(stored), 'POST', CDP_X402.host, `${CDP_X402.path}${path}`)}` };
+  };
+}
+
+/**
+ * The facilitator configured on this computer (CONSTELLATE_X402_FACILITATOR), only with real payments on. "cdp" is
+ * Coinbase's hosted facilitator, authenticated with the vault key `cdp`; any other value is a facilitator URL,
+ * called with no credentials.
+ */
+export function facilitatorFromEnv(env = process.env, secret?: (name: string) => string | undefined): Facilitator | null {
+  const v = env.CONSTELLATE_X402_FACILITATOR?.trim();
+  if (env.CONSTELLATE_PAYMENTS !== 'live' || !v) return null;
+  if (v.toLowerCase() === 'cdp') {
+    const fromVault = secret ?? ((name: string) => new KeyVault(join(env.CONSTELLATE_HOME ?? join(homedir(), '.constellate'), 'keys.json')).get(name));
+    return new Facilitator(CDP_X402_URL, fetch, cdpFacilitatorHeaders(fromVault));
+  }
+  return new Facilitator(v);
 }

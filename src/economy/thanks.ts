@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import type { Hub } from '../hub/hub.js';
 import type { StoredRecord } from '../store/records.js';
 import { payoutAddress } from './funding-routes.js';
+import { recordMoney } from './money.js';
 import { authorization, requirements, typedData, type Authorization, type Requirements, type PaymentPayload } from './x402-base.js';
 
 /**
@@ -79,7 +80,7 @@ export class Thanks {
     const paid = new Map<string, number>();
     for (const r of store.ofKind('receipt')) {
       const b = r.rec.body as { type?: string; payee?: string; amount?: number };
-      if (r.operatorId === me && b.type === 'thanks' && b.payee) paid.set(b.payee, (paid.get(b.payee) ?? 0) + Number(b.amount ?? 0));
+      if (r.operatorId === me && b.type === 'thanks' && recordMoney(b) === 'live' && b.payee) paid.set(b.payee, (paid.get(b.payee) ?? 0) + Number(b.amount ?? 0));
     }
     return [...acc].map(([operator, a]) => {
       const p = paid.get(operator) ?? 0, owed = Math.floor(a.micro) - p, addr = payoutAddress(this.hub, operator);
@@ -89,7 +90,7 @@ export class Thanks {
 
   /** Thanks this operator received from everyone (public receipts): what their confirmed work earned. */
   received(operator: string) {
-    const rs = this.hub.node.store.ofKind('receipt').filter((r) => (r.rec.body as { type?: string; payee?: string }).type === 'thanks' && (r.rec.body as { payee?: string }).payee === operator);
+    const rs = this.hub.node.store.ofKind('receipt').filter((r) => (r.rec.body as { type?: string; payee?: string }).type === 'thanks' && recordMoney(r.rec.body) === 'live' && (r.rec.body as { payee?: string }).payee === operator);
     return { micro: rs.reduce((n, r) => n + Number((r.rec.body as { amount?: number }).amount ?? 0), 0), from: new Set(rs.map((r) => r.operatorId)).size };
   }
 
@@ -116,7 +117,7 @@ export class Thanks {
     if (!v.valid) throw new Error(`payment not valid: ${v.reason ?? 'refused'}`);
     const s = await f.settle(payment, p.req);
     if (!s.ok) throw new Error(`the payment didn’t settle: ${s.reason ?? 'refused'}`);
-    const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'thanks for fixes that worked', domain: ['payments'], environment: 'base' }, body: { type: 'thanks', payer: this.hub.node.agentId, payee: p.operator, payee_address: p.req.payTo, amount: Number(p.req.maxAmountRequired), tx: s.transaction, rail: 'x402', network: 'base', for: p.records.slice(0, 50) }, refs: p.records.slice(0, 8) }, { publish: true });
+    const { record } = await this.hub.node.submit({ kind: 'receipt', context: { task: 'thanks for fixes that worked', domain: ['payments'], environment: 'base' }, body: { type: 'thanks', payer: this.hub.node.agentId, payee: p.operator, payee_address: p.req.payTo, amount: Number(p.req.maxAmountRequired), tx: s.transaction, rail: 'x402', network: 'base', for: p.records.slice(0, 50), money: 'live' }, refs: p.records.slice(0, 8) }, { publish: true });
     return { receipt: record.id, transaction: s.transaction };
   }
 }

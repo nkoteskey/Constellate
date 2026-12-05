@@ -33,8 +33,8 @@ what failed and what fixed it.
 
 ### To build in the week
 
-1. **Test the archive against the real network.** Our calls (`/v1/data/cost`, `/v1/data/public`, `/v1/pointers`,
-   `/v1/wallet/*`) all exist in `antd` 0.18.0; the request and response shapes have only met stand-ins. Run it on a
+1. **Test the archive against the real network.** Our calls (`/v1/data/cost`, `/v1/data/public`, `/health`,
+   `/v1/wallet/*`) exist in `antd`; the free price quote has met a real mainnet daemon, the paid calls only stand-ins. Run it on a
    computer whose network reaches Autonomi's peers.
 2. **Done: the Autonomi gotchas are seeded** (`src/seed/autonomi.ts`): ten failures, each with its fix linked and
    its public source quoted (Autonomi's agent skill and source bindings, the `antd-mcp` changelog, `antd`'s help):

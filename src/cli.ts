@@ -22,6 +22,7 @@ import { fundingConfig } from './economy/funding.js';
 import { CreditLedger } from './economy/credits.js';
 import { registerFundingRoutes } from './economy/funding-routes.js';
 import { AutonomiArchive } from './store/autonomi.js';
+import { loadServeEnv, describeServeEnv } from './util/serve-env.js';
 import { Budget, ModelRunner } from './contributor/models.js';
 import { Worker } from './work/worker.js';
 import { MemoryBoard, X0xBoard } from './work/board.js';
@@ -80,6 +81,14 @@ const AUTO_PAGE_MIN_VERIFIED = Number(process.env.CONSTELLATE_PAGE_MIN_VERIFIED 
 
 async function main(argv: string[]) {
   const cmd = argv[0];
+  // <CONSTELLATE_HOME>/serve.env: non-secret switches (real money, paid storage) for however Constellate is launched.
+  // Read before any command builds a hub or touches Autonomi, the library or funds, so `constellate autonomi status`
+  // or `constellate library` see the same archive and caps as the app. Only `serve` lists what it set; every command
+  // reports a refused line (to stderr: `mcp` owns stdout). The demo runs on its own throwaway setup.
+  if (cmd && cmd !== 'demo') {
+    const r = loadServeEnv(process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate'));
+    for (const line of describeServeEnv(cmd === 'serve' ? r : { ...r, applied: [], kept: [] })) console.error(line);
+  }
   if (cmd === 'mcp') {
     const hub = argv.includes('--private') ? await Hub.privateMode() : await Hub.fromEnv();
     if (!argv.includes('--private')) importStarter(hub);
@@ -310,26 +319,36 @@ Lend your computer instead: node "${cli}" models, then node "${cli}" contribute`
     const url = (process.env.ANTD_URL ?? 'http://127.0.0.1:8082').replace(/\/$/, '');
     const bytes = Math.max(1, Number(argv[2] ?? 250_000));
     const data = Buffer.alloc(bytes, 0x5a).toString('base64');
-    const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data, payment_mode: 0 }) }).catch((e) => { throw new Error(`no Autonomi daemon at ${url} (${(e as Error).message}); start antd or set ANTD_URL`); });
-    const j = (await r.json().catch(() => ({}))) as { cost?: string; error?: string };
+    const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data, payment_mode: 'auto' }) }).catch((e) => { throw new Error(`no Autonomi daemon at ${url} (${(e as Error).message}); start antd or set ANTD_URL`); });
+    const j = (await r.json().catch(() => ({}))) as { cost?: string; error?: string; estimated_gas_cost_wei?: string; payment_mode?: string };
     if (!r.ok) throw new Error(`autonomi ${r.status}: ${j.error ?? r.statusText}`);
     const atto = BigInt(j.cost ?? '0');
     const perMb = (atto * 1_000_000n) / BigInt(bytes);
-    console.log(JSON.stringify({ bytes, cost_atto_ant: atto.toString(), per_mb_atto_ant: perMb.toString(), per_mb_ant: Number(perMb) / 1e18, note: 'A checkpoint is one bundle of what this computer published since the last one (docs/STORAGE.md).' }, null, 2));
+    console.log(JSON.stringify({ bytes, cost_atto_ant: atto.toString(), per_mb_atto_ant: perMb.toString(), per_mb_ant: Number(perMb) / 1e18, estimated_gas_wei: j.estimated_gas_cost_wei ?? null, payment_mode: j.payment_mode ?? null, note: 'Gas (ETH on Arbitrum One) is paid on top of the ANT and is usually most of the real cost; both have a daily cap (docs/MAINNET.md). A checkpoint is one bundle of what this computer published since the last one (docs/STORAGE.md).' }, null, 2));
     return;
   }
   if (cmd === 'autonomi') {
     const { autonomiFromEnv } = await import('./store/autonomi.js');
     const a = autonomiFromEnv({ ...process.env, CONSTELLATE_ARCHIVE: 'autonomi' });
     if (!a) return;
-    console.log(JSON.stringify(argv[1] === 'approve' ? await a.approve() : await a.status(), null, 2));
+    // Refuse (non-zero exit) unless antd is on Autonomi mainnet: the network the owner approved spending on.
+    if (argv[1] === 'approve') { await a.checkNetwork(); console.log(JSON.stringify(await a.approve(), null, 2)); return; }
+    const st = await a.status();
+    console.log(JSON.stringify(st, null, 2));
+    if (st.network_problem) throw new Error(`autonomi: ${st.network_problem}`);
     return;
   }
   if (cmd === 'serve') {
-    console.error('Starting Constellate…');
+    console.error('Starting Constellate…'); // serve.env was read at the top of main()
     const hub = await Hub.fromEnv();
     console.error(`Loaded ${hub.node.store.all().length.toLocaleString()} records.`);
     importStarter(hub);
+    if (hub.archive instanceof AutonomiArchive) {
+      // Read antd's /health now: refuse to run against anything but Autonomi mainnet. If antd isn't up yet, every
+      // paid upload checks again before it pays.
+      const health = await hub.archive.checkNetwork().catch((e: Error) => { if (/not Autonomi mainnet/.test(e.message)) throw e; console.error(`Archive: antd not reachable yet (${e.message}); uploads wait for it`); return null; });
+      console.log(`Archive: Autonomi mainnet (paid, capped daily)${health ? `, antd ${String(health.version ?? '')}` : ''}`);
+    }
     // Money: the testnet ledger unless the owner turns real payments on (docs/MAINNET.md).
     const funding = fundingConfig(process.env, vault());
     const credits = funding ? new CreditLedger(join(process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate'), `credits-${funding.mode}.jsonl`), { live: funding.mode === 'live' }) : null;
@@ -350,7 +369,6 @@ Lend your computer instead: node "${cli}" models, then node "${cli}" contribute`
     registerFundingRoutes(web, hub, { ledger: credits, cfg: funding, autonomi: hub.archive instanceof AutonomiArchive ? hub.archive : null, publicUrl: process.env.CONSTELLATE_PUBLIC_URL });
     await web.listen(Number(process.env.PORT ?? 4747));
     if (funding) console.log(`Payments: ${funding.mode === 'live' ? 'LIVE (real money)' : 'test mode'}${funding.stripe ? ' · Stripe' : ''}${funding.usdc ? ` · USDC on ${funding.usdc.network} to ${funding.usdc.depositAddress}` : ''}`);
-    if (hub.archive instanceof AutonomiArchive) console.log('Archive: Autonomi mainnet (paid, capped daily)');
     new Consolidator(hub, model).schedule(); // "sleep" every 6 hours: distil related lessons into topic pages
     hub.pages.schedule(); // "dream" every 6 hours: re-check pages whose evidence changed (docs/MEMORY.md)
     // And on their own: once a topic has enough verified records, its page is written within a minute or so.

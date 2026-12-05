@@ -1,17 +1,18 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, Server } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { CreditLedger } from '../../src/economy/credits.js';
 import { fundingConfig, verifyStripeSignature, applyStripeEvent, stripeCheckout, claimUsdc, confirmPayout, claimMessage, NETWORKS } from '../../src/economy/funding.js';
 import { addressFromPublicKey, personalSign, recoverSigner, TRANSFER_TOPIC } from '../../src/economy/evm.js';
-import { AutonomiArchive, autonomiFromEnv } from '../../src/store/autonomi.js';
+import { AutonomiArchive, autonomiFromEnv, latestIndexAddress } from '../../src/store/autonomi.js';
 import { signMandate } from '../../src/economy/rail.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { Hub } from '../../src/hub/hub.js';
+import { RecordStore } from '../../src/store/records.js';
 import { WebServer } from '../../src/web/server.js';
 import { registerAppRoutes } from '../../src/web/app.js';
 import { registerFundingRoutes } from '../../src/economy/funding-routes.js';
@@ -159,34 +160,267 @@ describe('USDC on Base from MetaMask', () => {
   });
 });
 
-describe('Autonomi mainnet archive (through antd)', () => {
-  it('needs explicit approval and every setting before it will spend', () => {
+/**
+ * A stand-in for antd v0.11's REST API, shaped from its source (antd/src/rest/data.rs, antd/src/types.rs) and
+ * checked against a real v0.11 daemon's free calls: payment_mode is a string ("auto" | "merkle" | "single"), a
+ * number is refused 422 by the JSON extractor, an unknown string 400; a missing public address answers 400
+ * "DataMap chunk not found"; /health carries network and evm_network; there are no pointer routes. The gas
+ * estimates are what a real v0.11 daemon quoted for a 3-chunk upload (antd calls them a fixed heuristic), and
+ * /v1/data/public reports no amounts paid, as in v0.11.
+ */
+const QUOTED_GAS = { single: 150_000_000_000_000n, merkle: 50_000_000_000_000n };
+/** What is reserved and counted for that quote: half again as much (GAS_MARGIN), as antd v0.11 reports no gas paid. */
+const RESERVED = { single: QUOTED_GAS.single * 3n / 2n, merkle: QUOTED_GAS.merkle * 3n / 2n };
+const GAS = '1000000000000000000'; // 1 ETH: a gas cap that never binds unless a test says so
+const antdStandIn = async (o: { health?: Record<string, unknown>; corrupt?: boolean } = {}) => {
+  const chunks = new Map<string, string>(); const paid: string[] = []; const seen: unknown[] = [];
+  const mode = (b: any): [number, unknown] | null => {
+    seen.push(b?.payment_mode);
+    if (b?.payment_mode !== undefined && typeof b.payment_mode !== 'string') return [422, { error: 'Failed to deserialize the JSON body into the target type: payment_mode: invalid type: integer, expected a string' }];
+    if (b?.payment_mode !== undefined && !['auto', 'merkle', 'single'].includes(b.payment_mode)) return [400, { error: `Bad request: invalid payment_mode: "${b.payment_mode}". Use "auto", "merkle", or "single"`, code: 'BAD_REQUEST' }];
+    return null;
+  };
+  const url = await serve((m, p, b) => {
+    if (m === 'GET' && p === '/health') return [200, { status: 'ok', network: 'default', version: '0.11.0', evm_network: 'arbitrum-one', uptime_seconds: 1, ...o.health }];
+    if (m === 'POST' && p === '/v1/data/cost') { const bad = mode(b); if (bad) return bad; const used = b.payment_mode === 'merkle' ? 'merkle' : 'single'; return [200, { cost: String(Buffer.from(b.data, 'base64').length * 10), file_size: Buffer.from(b.data, 'base64').length, chunk_count: 3, estimated_gas_cost_wei: String(QUOTED_GAS[used]), payment_mode: used }]; }
+    if (m === 'POST' && p === '/v1/data/public') { const bad = mode(b); if (bad) return bad; const a = createHmac('sha256', 'k').update(b.data).digest('hex'); chunks.set(a, o.corrupt ? Buffer.from('something else').toString('base64') : b.data); paid.push('data'); return [200, { address: a, sha256: createHmac('sha256', 'h').update(b.data).digest('hex'), chunks_stored: 3, payment_mode_used: b.payment_mode === 'merkle' ? 'merkle' : 'single' }]; }
+    const g = p.match(/^\/v1\/data\/public\/(.+)$/);
+    if (m === 'GET' && g) { if (!/^[0-9a-f]{64}$/.test(g[1])) return [400, { error: 'Bad request: invalid address', code: 'BAD_REQUEST' }]; return chunks.has(g[1]) ? [200, { data: chunks.get(g[1]) }] : [400, { error: `Bad request: DataMap chunk not found at ${g[1]}`, code: 'BAD_REQUEST' }]; }
+    return [404, { error: 'Not Found' }];
+  });
+  return { url, chunks, paid, seen };
+};
+const autonomiHub = (url: string, signer = LocalSigner.generate(), store?: RecordStore, cap = '100000', gasCap = GAS) => {
+  const archive = new AutonomiArchive({ url, dailyCapAtto: cap, dailyGasCapWei: gasCap, flushEveryMs: 60_000 });
+  return { hub: new Hub({ signer, store, archive, preview: false }), archive, signer };
+};
+const indexRecords = (store: RecordStore) => store.ofKind('receipt', { includePrivate: true }).filter((r) => (r.rec.body as any).type === 'archive_index');
+
+describe('Autonomi mainnet archive (through antd v0.11)', () => {
+  it('needs explicit approval and both daily caps (ANT and gas) before it will spend; no pointer key any more', () => {
     expect(autonomiFromEnv({})).toBeNull();
     expect(() => autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi' })).toThrow(/MAINNET_APPROVED/);
-    expect(() => autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes' })).toThrow(/POINTER/);
+    const on = { CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes' };
+    expect(() => autonomiFromEnv(on)).toThrow(/DAILY_CAP_ATTO/);
+    expect(() => autonomiFromEnv({ ...on, CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '200000000000000000000' })).toThrow(/DAILY_GAS_CAP_WEI/);
+    expect(() => autonomiFromEnv({ ...on, CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '1000', CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: '0.002' })).toThrow(/DAILY_GAS_CAP_WEI/);
+    const caps = { ...on, CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '200000000000000000000', CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: '2000000000000000' };
+    expect(autonomiFromEnv(caps)).toBeInstanceOf(AutonomiArchive);
+    expect(() => autonomiFromEnv({ ...caps, CONSTELLATE_AUTONOMI_PAYMENT_MODE: '0' })).toThrow(/PAYMENT_MODE/);
+    expect(autonomiFromEnv({ ...caps, CONSTELLATE_AUTONOMI_PAYMENT_MODE: 'merkle' })).toBeInstanceOf(AutonomiArchive);
   });
 
-  it('prices before paying, stops at the daily cap, and keeps named pointers behind one paid pointer', async () => {
-    const chunks = new Map<string, string>(); let pointer: string | null = null; const paid: string[] = [];
-    const antd = await serve((m, p, b) => {
-      if (m === 'POST' && p === '/v1/data/cost') return [200, { cost: String(Buffer.from(b.data, 'base64').length * 10), file_size: 0, chunk_count: 1 }];
-      if (m === 'POST' && p === '/v1/data/public') { const a = createHmac('sha256', 'k').update(b.data).digest('hex'); chunks.set(a, b.data); paid.push('data'); return [200, { address: a, chunks_stored: 1 }]; }
-      const g = p.match(/^\/v1\/data\/public\/([0-9a-f]+)$/); if (m === 'GET' && g) return chunks.has(g[1]) ? [200, { data: chunks.get(g[1]) }] : [404, { error: 'not found' }];
-      if (m === 'POST' && p === '/v1/pointers/update') { pointer = b.target; paid.push('pointer'); return [200, { address: b.owner, state_id: 's', counter: '1' }]; }
-      if (m === 'GET' && p === '/v1/pointers/ptr1/resolve') return pointer ? [200, { kind: 'chunk', target: pointer }] : [404, { error: 'not found' }];
-      return [404, { error: 'no route' }];
+  it('counts gas against its own daily cap and refuses before paying, even with ANT to spare', async () => {
+    const antd = await antdStandIn();
+    // Room for two single-payment uploads' quoted gas, not three; the ANT cap is ample.
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single * 2n) });
+    await a.put(new Uint8Array(10));
+    await a.put(new Uint8Array(11));
+    expect((await a.status()).gas_spent_today_wei).toBe(String(RESERVED.single * 2n));
+    await expect(a.put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
+    expect(antd.paid).toEqual(['data', 'data']);
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single * 2n), spent_today_atto: '210', daily_gas_cap_wei: String(RESERVED.single * 2n) });
+    // A new day starts both totals again.
+    (a as any).day = '2000-01-01';
+    await a.put(new Uint8Array(12));
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single), spent_today_atto: '120' });
+  });
+
+  it('merkle, when chosen, is quoted, paid and counted in that mode', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000', dailyGasCapWei: GAS, paymentMode: 'merkle' });
+    await a.put(new Uint8Array(5));
+    expect(antd.seen).toEqual(['merkle', 'merkle']);
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.merkle), payment_mode: 'merkle' });
+    expect(a.log[0].what).toMatch(/\(merkle\)$/);
+  });
+
+  it('counts what antd says it actually paid, when it says', async () => {
+    const url = await serve((m, p, b) => {
+      if (p === '/health') return [200, { network: 'default', evm_network: 'arbitrum-one' }];
+      if (p === '/v1/data/cost') return [200, { cost: '100', chunk_count: 3, estimated_gas_cost_wei: '1000', payment_mode: 'single' }];
+      if (p === '/v1/data/public') return [200, { address: 'a'.repeat(64), storage_cost_atto: '90', gas_cost_wei: '700' }];
+      if (m === 'GET') return [200, { data: Buffer.from([1]).toString('base64') }];
+      return [404, {}];
     });
-    const a = new AutonomiArchive({ url: antd, indexPointer: 'ptr1', dailyCapAtto: '5000', flushEveryMs: 60_000 });
+    const a = new AutonomiArchive({ url, dailyCapAtto: '1000', dailyGasCapWei: '1500' });
+    await a.put(new Uint8Array([1]));
+    expect(await a.status()).toMatchObject({ spent_today_atto: '90', gas_spent_today_wei: '700' });
+  });
+
+  it('a flush refused by a cap keeps the index change for the next flush; nothing was paid', async () => {
+    const antd = await antdStandIn();
+    const store = new RecordStore();
+    // Gas for exactly one upload today.
+    const { archive } = autonomiHub(antd.url, LocalSigner.generate(), store, '100000', String(RESERVED.single));
+    await archive.setPointer('constellate/manifest', 'b'.repeat(64));
+    expect((archive as any).dirty).toBe(true);
+    await archive.put(new Uint8Array(4)); // spends today's gas
+    await expect(archive.flush()).rejects.toThrow(/nothing was paid/);
+    expect(antd.paid).toEqual(['data']);
+    expect((archive as any).dirty).toBe(true);
+    (archive as any).day = '2000-01-01'; // tomorrow: the batched change goes out
+    (archive as any).o.dailyGasCapWei = String(RESERVED.single * 4n);
+    expect(await archive.flush()).toMatch(/^[0-9a-f]{64}$/);
+    expect(indexRecords(store)).toHaveLength(1);
+  });
+
+  it('counts the quote before paying: uploads at once can\'t pass a cap together, and a failed upload stays counted', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single) });
+    const both = await Promise.allSettled([a.put(new Uint8Array(10)), a.put(new Uint8Array(11))]);
+    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(String((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/gas budget .* nothing was paid/);
+    expect(antd.paid).toEqual(['data']);
+
+    // antd fails the upload (it may still have paid): the quote stays counted against today's caps.
+    let posts = 0;
+    const url = await serve((m, p) => {
+      if (p === '/health') return [200, { network: 'default', evm_network: 'arbitrum-one' }];
+      if (p === '/v1/data/cost') return [200, { cost: '100', chunk_count: 3, estimated_gas_cost_wei: '1000', payment_mode: 'single' }];
+      if (p === '/v1/data/public') { posts++; return [500, { error: 'payment sent, store failed' }]; }
+      return [404, {}];
+    });
+    const f = new AutonomiArchive({ url, dailyCapAtto: '100000', dailyGasCapWei: '2000' });
+    await expect(f.put(new Uint8Array([1]))).rejects.toThrow(/500/);
+    expect(await f.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: '1500' });
+    await expect(f.put(new Uint8Array([2]))).rejects.toThrow(/gas budget .* nothing was paid/);
+    expect(posts).toBe(1);
+  });
+
+  it('keeps the day\'s totals in a ledger file, so a restart or a second process shares the same caps', async () => {
+    const antd = await antdStandIn();
+    const ledgerFile = join(mkdtempSync(join(tmpdir(), 'autonomi-ledger-')), 'autonomi-spend.json');
+    const caps = { url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single * 2n), ledgerFile };
+    await new AutonomiArchive(caps).put(new Uint8Array(10));
+    const today = new Date().toISOString().slice(0, 10);
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toEqual({ day: today, atto: '100', gas_wei: String(RESERVED.single) });
+    // A second archive (a restart, or `constellate library run` beside `serve`) sees the first one's spending.
+    const again = new AutonomiArchive(caps);
+    expect(await again.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: String(RESERVED.single) });
+    await again.put(new Uint8Array(11));
+    await expect(new AutonomiArchive(caps).put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
+    expect(antd.paid).toEqual(['data', 'data']);
+    // Yesterday's totals don't count today; a ledger that can't be read refuses before paying.
+    writeFileSync(ledgerFile, JSON.stringify({ day: '2000-01-01', atto: '999999999', gas_wei: '999999999999999999' }));
+    await new AutonomiArchive(caps).put(new Uint8Array(13));
+    writeFileSync(ledgerFile, '{not json');
+    await expect(new AutonomiArchive(caps).put(new Uint8Array(14))).rejects.toThrow(/ledger .* nothing was paid/);
+    expect(antd.paid).toEqual(['data', 'data', 'data']);
+    // From the environment, the ledger lives in the Constellate home folder.
+    const home = mkdtempSync(join(tmpdir(), 'constellate-home-'));
+    const fromEnv = autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes', CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '1000000', CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: GAS, ANTD_URL: antd.url, CONSTELLATE_HOME: home })!;
+    await fromEnv.put(new Uint8Array(15));
+    expect(JSON.parse(readFileSync(join(home, 'autonomi-spend.json'), 'utf8')).atto).toBe('150');
+  });
+
+  it('sends payment_mode as the string "auto" (antd refuses the number 0 with 422)', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000', dailyGasCapWei: GAS });
     const addr = await a.put(new TextEncoder().encode('hello autonomi'));
+    expect(antd.seen).toEqual(['auto', 'auto']);
     expect(new TextDecoder().decode((await a.get(addr))!)).toBe('hello autonomi');
-    await a.setPointer('constellate/cluster/abc', addr);
-    expect(paid).toEqual(['data']); // batched: no pointer write yet
-    await a.flush();
-    expect(paid).toEqual(['data', 'data', 'pointer']);
-    // A fresh process finds it through the one pointer.
-    expect(await new AutonomiArchive({ url: antd, indexPointer: 'ptr1', dailyCapAtto: '5000' }).getPointer('constellate/cluster/abc')).toBe(addr);
-    // Past the cap: refused before anything is paid.
-    await expect(a.put(new Uint8Array(1000))).rejects.toThrow(/budget/);
-    expect(paid.filter((x) => x === 'data')).toHaveLength(2);
+    // The stand-in refuses what the old code sent, as the real daemon does.
+    const post = (payment_mode: unknown) => fetch(`${antd.url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: 'aGk=', payment_mode }) });
+    expect((await post(0)).status).toBe(422);
+    expect((await post('bogus')).status).toBe(400);
+    // Nothing stored at an address reads as missing (antd answers 400 "not found", not 404).
+    expect(await a.get('0'.repeat(64))).toBeNull();
+  });
+
+  it('the self-store quote and `constellate autonomi quote` send the string too', () => {
+    for (const f of ['src/hub/self-store.ts', 'src/cli.ts']) {
+      const src = readFileSync(join(__dirname, '../..', f), 'utf8');
+      expect(src).not.toMatch(/payment_mode:\s*\d/);
+      expect(src).toMatch(/payment_mode:\s*'auto'/);
+    }
+  });
+
+  it('refuses to pay unless antd is on Autonomi mainnet (network "default", evm_network "arbitrum-one")', async () => {
+    for (const health of [{ evm_network: 'arbitrum-sepolia' }, { network: 'local' }, { evm_network: undefined }]) {
+      const antd = await antdStandIn({ health });
+      const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000', dailyGasCapWei: GAS });
+      await expect(a.put(new Uint8Array([1, 2, 3]))).rejects.toThrow(/not Autonomi mainnet/);
+      await expect(a.checkNetwork()).rejects.toThrow(/nothing was paid/);
+      expect(antd.paid).toEqual([]);
+      expect(antd.seen).toEqual([]); // not even priced
+      expect((await a.status()).mainnet).toBe(false);
+    }
+    const ok = await antdStandIn();
+    expect(await new AutonomiArchive({ url: ok.url, dailyCapAtto: '1', dailyGasCapWei: '1' }).status()).toMatchObject({ mainnet: true, network_problem: null });
+  });
+
+  it('reads every upload back and compares bytes before it counts as stored; the payment still counts against the cap', async () => {
+    const antd = await antdStandIn({ corrupt: true });
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000', dailyGasCapWei: GAS });
+    await expect(a.put(new TextEncoder().encode('hello'))).rejects.toThrow(/not recorded as stored/);
+    expect(antd.paid).toEqual(['data']);
+    expect((await a.status()).spent_today_atto).toBe('50');
+  });
+
+  it('prices before paying and stops at the daily cap', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '5000', dailyGasCapWei: GAS });
+    await a.put(new Uint8Array(300));
+    await expect(a.put(new Uint8Array(300))).rejects.toThrow(/budget/);
+    expect(antd.paid).toEqual(['data']);
+  });
+
+  it('batches named pointers into one immutable index, found again after a restart through a record this computer signs', async () => {
+    const antd = await antdStandIn();
+    const store = new RecordStore();
+    const { archive, signer } = autonomiHub(antd.url, LocalSigner.generate(), store);
+    const addr = await archive.put(new TextEncoder().encode('a summary'));
+    await archive.setPointer('constellate/cluster/abc', addr);
+    await archive.setPointer('constellate/cluster/def', addr);
+    expect(antd.paid).toEqual(['data']); // batched: no index upload yet
+    const ix = await archive.flush();
+    expect(antd.paid).toEqual(['data', 'data']); // the index; the signed record that points at it travels by gossip, unpaid
+    const recs = indexRecords(store);
+    expect(recs).toHaveLength(1);
+    expect(recs[0].rec.agent_id).toBe(signer.agentId);
+    expect((recs[0].rec.body as any).address).toBe(ix);
+    expect(await archive.flush()).toBeNull(); // nothing changed: nothing paid
+    // A restart: a fresh archive on the same records finds the pointers, with no pointer routes on antd.
+    const again = autonomiHub(antd.url, signer, store);
+    expect(await again.archive.getPointer('constellate/cluster/abc')).toBe(addr);
+    expect((await again.archive.status()).index).toBe(ix);
+  });
+
+  it('publishing records pays nothing: Autonomi takes records in bundles, not one upload per record', async () => {
+    const antd = await antdStandIn();
+    const { hub } = autonomiHub(antd.url);
+    for (const task of ['one', 'two', 'three']) {
+      const r = await hub.node.submit({ kind: 'task_result', context: { task, domain: ['maths_physics'], environment: 'm' }, body: { problem: 'p', chunk: task, output: '1', model: 'm', family: 'llama' }, refs: [] }, { publish: true });
+      expect(r.published).toBe(true);
+      expect(hub.node.store.get(r.record.id)).toBeTruthy();
+    }
+    expect(antd.paid).toEqual([]);
+    expect(antd.seen).toEqual([]);
+  });
+
+  it('believes only an index record signed by this computer\'s own key', async () => {
+    const antd = await antdStandIn();
+    const store = new RecordStore();
+    const mine = autonomiHub(antd.url, LocalSigner.generate(), store);
+    const addr = await mine.archive.put(new TextEncoder().encode('mine'));
+    await mine.archive.setPointer('constellate/manifest', addr);
+    const ix = await mine.archive.flush();
+    // Another computer publishes a newer index pointing elsewhere; its record reaches this store.
+    const otherStore = new RecordStore();
+    const other = autonomiHub(antd.url, LocalSigner.generate(), otherStore);
+    const theirs = await other.archive.put(new TextEncoder().encode('theirs'));
+    await other.archive.setPointer('constellate/manifest', theirs);
+    await other.archive.flush();
+    for (const r of indexRecords(otherStore)) store.add(r.rec);
+    expect(indexRecords(store)).toHaveLength(2);
+    expect(latestIndexAddress(indexRecords(store), new Set([mine.signer.agentId]))).toBe(ix);
+    // A newer record that claims this computer's key but wasn't signed by it is refused when read.
+    const forged = { ...indexRecords(store).find((r) => r.rec.agent_id === mine.signer.agentId)!.rec };
+    forged.body = { ...(forged.body as object), address: theirs };
+    forged.created = new Date(Date.now() + 60_000).toISOString();
+    expect(latestIndexAddress([{ rec: forged }, ...indexRecords(store)], new Set([mine.signer.agentId]))).toBe(ix);
+    const restarted = autonomiHub(antd.url, mine.signer, store);
+    expect(await restarted.archive.getPointer('constellate/manifest')).toBe(addr);
   });
 });

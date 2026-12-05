@@ -5,10 +5,11 @@ import { joinNetwork } from '../x0x/join.js';
 import { AgentRuns } from '../work/agent-runs.js';
 import { WorkRequests } from '../work/work-requests.js';
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { HubNode } from './node.js';
 import { RecordStore } from '../store/records.js';
-import { autonomiFromEnv } from '../store/autonomi.js';
+import { autonomiFromEnv, latestIndex } from '../store/autonomi.js';
 import { LocalArchive, Archive } from '../store/archive.js';
 import { RecordBus, X0xBus } from '../transport/bus.js';
 import { LocalSigner, Signer } from '../core/identity.js';
@@ -85,9 +86,11 @@ export class Hub {
     if (this.x0x) return false;
     const signer = await DaemonSigner.connect(x0x);
     const bus = await X0xBus.connect(x0x);
+    const offline = this.node.agentId;
     (this as { x0x?: X0xClient }).x0x = x0x;
     (this.live as unknown as { x0x?: X0xClient }).x0x = x0x;
     this.node.attach(signer, bus);
+    this.addArchiveKeys(offline, this.node.agentId); // the offline key's archive_index records stay this computer's
     this.network = { state: 'online', detail: 'Connected to the x0x network.' };
     for (const cb of this.onlineHooks.splice(0)) { try { cb(this); } catch { /* one hook never stops the rest */ } }
     setTimeout(() => void this.sendOfflineShares(home).catch(() => {}), 1_000).unref?.();
@@ -211,7 +214,29 @@ export class Hub {
     if (this.x0x) { const x = this.x0x; this.market.transport = { send: async (to, msg) => { await x.sendDirect(to, Buffer.from(JSON.stringify(msg)).toString('base64')); } }; }
     this.topup = new TopUp({ storageWallet: async () => { const a = this.archive instanceof AutonomiArchive ? await this.archive.status().catch(() => null) : null; return { address: a?.wallet ?? null, eth_wei: a?.eth_wei ?? null, ant_atto: a?.ant_atto ?? null }; } });
     this.memory = new PrivateMemory(this.archive, o.memoryKey ?? MemoryKey.generate());
+    // Autonomi data is immutable: each new index is a new upload, and this computer signs a record saying where the
+    // newest one is. Only its own keys' records are believed (src/store/autonomi.ts).
+    if (this.archive instanceof AutonomiArchive) this.archive.attachIndexRecords({
+      publish: async (address) => {
+        await this.node.submit({ kind: 'receipt', context: { task: 'archive index', domain: ['storage'], environment: 'autonomi' }, body: { type: 'archive_index', address, archive: 'autonomi', amount: 0 }, refs: [] }, { publish: true });
+      },
+      latest: (extra) => latestIndex(this.node.store.ofKind('receipt', { includePrivate: true }), new Set([this.node.agentId, ...this.archiveKeys, ...(extra ?? [])]), (id) => this.node.store.get(id)?.rec),
+      hasHistory: () => this.keeper.hasArchived(),
+    });
+    this.addArchiveKeys(this.node.agentId);
   }
+
+  /**
+   * Keys of this computer whose `archive_index` records count as its own; remembered on disk too, so a later start
+   * with only one of them (offline) still trusts the index the other signed.
+   */
+  addArchiveKeys(...ids: string[]) {
+    for (const id of ids) this.archiveKeys.add(id);
+    if (this.archive instanceof AutonomiArchive) { try { this.archive.rememberIndexSigners(ids); } catch (e) { console.error(String(e)); } }
+  }
+
+  /** Other keys of this computer whose `archive_index` records count as its own (its offline key, once on x0x). */
+  readonly archiveKeys = new Set<string>();
 
   setTrust(t: TrustModel) { this.trust = t; this.ledger.setTrust(t); this.graph.setTrust(t); }
 
@@ -270,7 +295,11 @@ export class Hub {
     };
   }
 
-  async close() { await this.node.close(); }
+  /** Shut down: a pending archive index is written first, so nothing uploaded is left unreachable. */
+  async close() {
+    try { await (this.archive instanceof AutonomiArchive ? this.archive.close() : this.archive.flush?.()); } catch (e) { console.error(`archive: couldn't write the index on shutdown: ${(e as Error).message}`); }
+    await this.node.close();
+  }
 
   /**
    * Private read mode for closed projects: a local snapshot of the public ledger,
@@ -320,6 +349,7 @@ export class Hub {
         say(`Connected to x0x as ${signer.agentId.slice(0, 8)}.`);
         x0x.timeoutMs = undefined;
         const hub = new Hub({ signer, store, bus, archive, x0x, privacy, preview, memoryKey });
+        if (existsSync(join(home, 'agent.key'))) hub.addArchiveKeys(LocalSigner.loadOrCreate(join(home, 'agent.key')).agentId);
         // What was shared while Constellate ran without x0x (signed with this computer's offline key) goes out now.
         setTimeout(() => void hub.sendOfflineShares(home).catch(() => {}), 3_000).unref?.();
         return hub;

@@ -77,6 +77,21 @@ describe('bounties: set aside up front, paid to the right answer, once', () => {
     expect(asker.bounties.list({ state: 'paid' })[0].paid_to[0].answer).toBe(right);
   });
 
+  it('the asker can\'t pick an answer to a "check" bounty: only passing the check pays', async () => {
+    const asker = mk(), friend = mk();
+    const ledger = new TestnetLedger();
+    asker.attachRail(ledger);
+    ledger.faucet(asker.node.agentId, $(3));
+    const b = await asker.bounties.post({ question: 'Sum of squares 1..100 mod 97?', amount: $(3), accept: 'check', verifier: 'sum_squares_mod', check: { from: 1, to: 100, mod: 97 }, domain: ['maths'] });
+    share(asker, [friend], b.id);
+    const wrong = await answer(friend, b.id, 'it is 1');
+    share(friend, [asker], wrong);
+    await expect(asker.bounties.award(b.id, wrong)).rejects.toThrow(/doesn't pick/);
+    expect(ledger.balance(friend.node.agentId)).toBe(0);
+    expect(ledger.balance(ESCROW(b.id))).toBe($(3));
+    expect(asker.bounties.list()[0].state).toBe('open');
+  });
+
   it('at the deadline: unpicked money goes to independently confirmed answers, otherwise back to the asker', async () => {
     const asker = mk(), a = mk(), b2 = mk(), judge = mk();
     const ledger = new TestnetLedger();

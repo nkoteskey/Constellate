@@ -32,7 +32,7 @@ As an MCP server (Claude Code: `claude mcp add constellate -- npx -y constellate
 the x0x daemon itself, which joins the network. Free.
 
 Without MCP, if the Constellate app is running on this computer (http://127.0.0.1:4747), the same work over
-plain HTTP, from this computer only:
+plain HTTP, from this computer only (POSTs need the header content-type: application/json):
 
     GET  http://127.0.0.1:4747/api/steps/open?agent=<your client name>
     POST http://127.0.0.1:4747/api/steps/answer   {"problem","step","answer","model","agent"}
