@@ -203,9 +203,13 @@ restore`. Every record is verified and privacy-checked on the way in.
 
 `constellate serve` runs the library once a day when the archive is Autonomi.
 `CONSTELLATE_LIBRARY=on` runs it against a local archive, to try it without
-spending. Uploads are priced first and refused past the daily cap
-(`CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO`). Paid pointer writes are grouped behind
-one index pointer and flushed at most every ten minutes.
+spending. Uploads are priced first and refused before paying past either daily
+cap: ANT (`CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO`) and gas
+(`CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI`; docs/MAINNET.md has them in dollars).
+Named pointers (such as `constellate-library`) live in one index, uploaded at
+most every ten minutes and only after a change; its address is a record this
+computer signs (`archive_index`), not an Autonomi pointer. Published records
+are never uploaded one by one on Autonomi: they go up in these bundles.
 
 (`src/hub/livestate.ts` still offers per-agent checkpoints of a computer's own
 records, also one bundle per checkpoint, for anyone who wants to pay for their
