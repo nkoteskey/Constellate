@@ -14,6 +14,12 @@ export interface Archive {
   getPointer(name: string): Promise<string | null>;
   /** Storage cost estimate in the archive's smallest unit, for budgets and receipts. */
   quote(bytes: number): number;
+  /**
+   * Whether every record this computer publishes is also put here one by one (default true). A paid archive says
+   * false: its records go up in bundles instead (the library, self-store; docs/STORAGE.md), one upload per
+   * checkpoint, not one per record.
+   */
+  readonly eachRecord?: boolean;
 }
 
 /**

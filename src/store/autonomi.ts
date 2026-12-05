@@ -68,6 +68,8 @@ export function networkProblem(health: Record<string, unknown> | null | undefine
 }
 
 export class AutonomiArchive implements Archive {
+  /** Paid: records go up in bundles (the library, self-store), never one upload per published record. */
+  readonly eachRecord = false;
   private readonly url: string;
   private index: Record<string, string> | null = null;
   private dirty = false;

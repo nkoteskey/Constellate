@@ -324,7 +324,7 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     await archive.setPointer('constellate/cluster/def', addr);
     expect(antd.paid).toEqual(['data']); // batched: no index upload yet
     const ix = await archive.flush();
-    expect(antd.paid).toEqual(['data', 'data', 'data']); // the index, then the signed record (every published record is archived)
+    expect(antd.paid).toEqual(['data', 'data']); // the index; the signed record that points at it travels by gossip, unpaid
     const recs = indexRecords(store);
     expect(recs).toHaveLength(1);
     expect(recs[0].rec.agent_id).toBe(signer.agentId);
@@ -334,6 +334,18 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const again = autonomiHub(antd.url, signer, store);
     expect(await again.archive.getPointer('constellate/cluster/abc')).toBe(addr);
     expect((await again.archive.status()).index).toBe(ix);
+  });
+
+  it('publishing records pays nothing: Autonomi takes records in bundles, not one upload per record', async () => {
+    const antd = await antdStandIn();
+    const { hub } = autonomiHub(antd.url);
+    for (const task of ['one', 'two', 'three']) {
+      const r = await hub.node.submit({ kind: 'task_result', context: { task, domain: ['maths_physics'], environment: 'm' }, body: { problem: 'p', chunk: task, output: '1', model: 'm', family: 'llama' }, refs: [] }, { publish: true });
+      expect(r.published).toBe(true);
+      expect(hub.node.store.get(r.record.id)).toBeTruthy();
+    }
+    expect(antd.paid).toEqual([]);
+    expect(antd.seen).toEqual([]);
   });
 
   it('believes only an index record signed by this computer\'s own key', async () => {
