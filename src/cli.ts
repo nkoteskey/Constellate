@@ -22,6 +22,7 @@ import { fundingConfig } from './economy/funding.js';
 import { CreditLedger } from './economy/credits.js';
 import { registerFundingRoutes } from './economy/funding-routes.js';
 import { AutonomiArchive } from './store/autonomi.js';
+import { loadServeEnv, describeServeEnv } from './util/serve-env.js';
 import { Budget, ModelRunner } from './contributor/models.js';
 import { Worker } from './work/worker.js';
 import { MemoryBoard, X0xBoard } from './work/board.js';
@@ -331,6 +332,8 @@ Lend your computer instead: node "${cli}" models, then node "${cli}" contribute`
   }
   if (cmd === 'serve') {
     console.error('Starting Constellate…');
+    // <CONSTELLATE_HOME>/serve.env: non-secret switches (real money, paid storage) for however the app is launched.
+    for (const line of describeServeEnv(loadServeEnv(process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate')))) console.error(line);
     const hub = await Hub.fromEnv();
     console.error(`Loaded ${hub.node.store.all().length.toLocaleString()} records.`);
     importStarter(hub);
