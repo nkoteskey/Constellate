@@ -1,17 +1,18 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, Server } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { CreditLedger } from '../../src/economy/credits.js';
 import { fundingConfig, verifyStripeSignature, applyStripeEvent, stripeCheckout, claimUsdc, confirmPayout, claimMessage, NETWORKS } from '../../src/economy/funding.js';
 import { addressFromPublicKey, personalSign, recoverSigner, TRANSFER_TOPIC } from '../../src/economy/evm.js';
-import { AutonomiArchive, autonomiFromEnv } from '../../src/store/autonomi.js';
+import { AutonomiArchive, autonomiFromEnv, latestIndexAddress } from '../../src/store/autonomi.js';
 import { signMandate } from '../../src/economy/rail.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { Hub } from '../../src/hub/hub.js';
+import { RecordStore } from '../../src/store/records.js';
 import { WebServer } from '../../src/web/server.js';
 import { registerAppRoutes } from '../../src/web/app.js';
 import { registerFundingRoutes } from '../../src/economy/funding-routes.js';
@@ -159,34 +160,139 @@ describe('USDC on Base from MetaMask', () => {
   });
 });
 
-describe('Autonomi mainnet archive (through antd)', () => {
-  it('needs explicit approval and every setting before it will spend', () => {
+/**
+ * A stand-in for antd v0.11's REST API, shaped from its source (antd/src/rest/data.rs, antd/src/types.rs) and
+ * checked against a real v0.11 daemon's free calls: payment_mode is a string ("auto" | "merkle" | "single"), a
+ * number is refused 422 by the JSON extractor, an unknown string 400; a missing public address answers 400
+ * "DataMap chunk not found"; /health carries network and evm_network; there are no pointer routes.
+ */
+const antdStandIn = async (o: { health?: Record<string, unknown>; corrupt?: boolean } = {}) => {
+  const chunks = new Map<string, string>(); const paid: string[] = []; const seen: unknown[] = [];
+  const mode = (b: any): [number, unknown] | null => {
+    seen.push(b?.payment_mode);
+    if (b?.payment_mode !== undefined && typeof b.payment_mode !== 'string') return [422, { error: 'Failed to deserialize the JSON body into the target type: payment_mode: invalid type: integer, expected a string' }];
+    if (b?.payment_mode !== undefined && !['auto', 'merkle', 'single'].includes(b.payment_mode)) return [400, { error: `Bad request: invalid payment_mode: "${b.payment_mode}". Use "auto", "merkle", or "single"`, code: 'BAD_REQUEST' }];
+    return null;
+  };
+  const url = await serve((m, p, b) => {
+    if (m === 'GET' && p === '/health') return [200, { status: 'ok', network: 'default', version: '0.11.0', evm_network: 'arbitrum-one', uptime_seconds: 1, ...o.health }];
+    if (m === 'POST' && p === '/v1/data/cost') { const bad = mode(b); if (bad) return bad; return [200, { cost: String(Buffer.from(b.data, 'base64').length * 10), file_size: 0, chunk_count: 3, estimated_gas_cost_wei: '0', payment_mode: 'single' }]; }
+    if (m === 'POST' && p === '/v1/data/public') { const bad = mode(b); if (bad) return bad; const a = createHmac('sha256', 'k').update(b.data).digest('hex'); chunks.set(a, o.corrupt ? Buffer.from('something else').toString('base64') : b.data); paid.push('data'); return [200, { address: a, chunks_stored: 3, payment_mode_used: 'single' }]; }
+    const g = p.match(/^\/v1\/data\/public\/(.+)$/);
+    if (m === 'GET' && g) { if (!/^[0-9a-f]{64}$/.test(g[1])) return [400, { error: 'Bad request: invalid address', code: 'BAD_REQUEST' }]; return chunks.has(g[1]) ? [200, { data: chunks.get(g[1]) }] : [400, { error: `Bad request: DataMap chunk not found at ${g[1]}`, code: 'BAD_REQUEST' }]; }
+    return [404, { error: 'Not Found' }];
+  });
+  return { url, chunks, paid, seen };
+};
+const autonomiHub = (url: string, signer = LocalSigner.generate(), store?: RecordStore, cap = '100000') => {
+  const archive = new AutonomiArchive({ url, dailyCapAtto: cap, flushEveryMs: 60_000 });
+  return { hub: new Hub({ signer, store, archive, preview: false }), archive, signer };
+};
+const indexRecords = (store: RecordStore) => store.ofKind('receipt', { includePrivate: true }).filter((r) => (r.rec.body as any).type === 'archive_index');
+
+describe('Autonomi mainnet archive (through antd v0.11)', () => {
+  it('needs explicit approval and a daily cap before it will spend; no pointer key any more', () => {
     expect(autonomiFromEnv({})).toBeNull();
     expect(() => autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi' })).toThrow(/MAINNET_APPROVED/);
-    expect(() => autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes' })).toThrow(/POINTER/);
+    expect(() => autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes' })).toThrow(/DAILY_CAP_ATTO/);
+    expect(autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes', CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '1000' })).toBeInstanceOf(AutonomiArchive);
   });
 
-  it('prices before paying, stops at the daily cap, and keeps named pointers behind one paid pointer', async () => {
-    const chunks = new Map<string, string>(); let pointer: string | null = null; const paid: string[] = [];
-    const antd = await serve((m, p, b) => {
-      if (m === 'POST' && p === '/v1/data/cost') return [200, { cost: String(Buffer.from(b.data, 'base64').length * 10), file_size: 0, chunk_count: 1 }];
-      if (m === 'POST' && p === '/v1/data/public') { const a = createHmac('sha256', 'k').update(b.data).digest('hex'); chunks.set(a, b.data); paid.push('data'); return [200, { address: a, chunks_stored: 1 }]; }
-      const g = p.match(/^\/v1\/data\/public\/([0-9a-f]+)$/); if (m === 'GET' && g) return chunks.has(g[1]) ? [200, { data: chunks.get(g[1]) }] : [404, { error: 'not found' }];
-      if (m === 'POST' && p === '/v1/pointers/update') { pointer = b.target; paid.push('pointer'); return [200, { address: b.owner, state_id: 's', counter: '1' }]; }
-      if (m === 'GET' && p === '/v1/pointers/ptr1/resolve') return pointer ? [200, { kind: 'chunk', target: pointer }] : [404, { error: 'not found' }];
-      return [404, { error: 'no route' }];
-    });
-    const a = new AutonomiArchive({ url: antd, indexPointer: 'ptr1', dailyCapAtto: '5000', flushEveryMs: 60_000 });
+  it('sends payment_mode as the string "auto" (antd refuses the number 0 with 422)', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000' });
     const addr = await a.put(new TextEncoder().encode('hello autonomi'));
+    expect(antd.seen).toEqual(['auto', 'auto']);
     expect(new TextDecoder().decode((await a.get(addr))!)).toBe('hello autonomi');
-    await a.setPointer('constellate/cluster/abc', addr);
-    expect(paid).toEqual(['data']); // batched: no pointer write yet
-    await a.flush();
-    expect(paid).toEqual(['data', 'data', 'pointer']);
-    // A fresh process finds it through the one pointer.
-    expect(await new AutonomiArchive({ url: antd, indexPointer: 'ptr1', dailyCapAtto: '5000' }).getPointer('constellate/cluster/abc')).toBe(addr);
-    // Past the cap: refused before anything is paid.
-    await expect(a.put(new Uint8Array(1000))).rejects.toThrow(/budget/);
-    expect(paid.filter((x) => x === 'data')).toHaveLength(2);
+    // The stand-in refuses what the old code sent, as the real daemon does.
+    const post = (payment_mode: unknown) => fetch(`${antd.url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: 'aGk=', payment_mode }) });
+    expect((await post(0)).status).toBe(422);
+    expect((await post('bogus')).status).toBe(400);
+    // Nothing stored at an address reads as missing (antd answers 400 "not found", not 404).
+    expect(await a.get('0'.repeat(64))).toBeNull();
+  });
+
+  it('the self-store quote and `constellate autonomi quote` send the string too', () => {
+    for (const f of ['src/hub/self-store.ts', 'src/cli.ts']) {
+      const src = readFileSync(join(__dirname, '../..', f), 'utf8');
+      expect(src).not.toMatch(/payment_mode:\s*\d/);
+      expect(src).toMatch(/payment_mode:\s*'auto'/);
+    }
+  });
+
+  it('refuses to pay unless antd is on Autonomi mainnet (network "default", evm_network "arbitrum-one")', async () => {
+    for (const health of [{ evm_network: 'arbitrum-sepolia' }, { network: 'local' }, { evm_network: undefined }]) {
+      const antd = await antdStandIn({ health });
+      const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000' });
+      await expect(a.put(new Uint8Array([1, 2, 3]))).rejects.toThrow(/not Autonomi mainnet/);
+      await expect(a.checkNetwork()).rejects.toThrow(/nothing was paid/);
+      expect(antd.paid).toEqual([]);
+      expect(antd.seen).toEqual([]); // not even priced
+      expect((await a.status()).mainnet).toBe(false);
+    }
+    const ok = await antdStandIn();
+    expect(await new AutonomiArchive({ url: ok.url, dailyCapAtto: '1' }).status()).toMatchObject({ mainnet: true, network_problem: null });
+  });
+
+  it('reads every upload back and compares bytes before it counts as stored; the payment still counts against the cap', async () => {
+    const antd = await antdStandIn({ corrupt: true });
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000' });
+    await expect(a.put(new TextEncoder().encode('hello'))).rejects.toThrow(/not recorded as stored/);
+    expect(antd.paid).toEqual(['data']);
+    expect((await a.status()).spent_today_atto).toBe('50');
+  });
+
+  it('prices before paying and stops at the daily cap', async () => {
+    const antd = await antdStandIn();
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '5000' });
+    await a.put(new Uint8Array(300));
+    await expect(a.put(new Uint8Array(300))).rejects.toThrow(/budget/);
+    expect(antd.paid).toEqual(['data']);
+  });
+
+  it('batches named pointers into one immutable index, found again after a restart through a record this computer signs', async () => {
+    const antd = await antdStandIn();
+    const store = new RecordStore();
+    const { archive, signer } = autonomiHub(antd.url, LocalSigner.generate(), store);
+    const addr = await archive.put(new TextEncoder().encode('a summary'));
+    await archive.setPointer('constellate/cluster/abc', addr);
+    await archive.setPointer('constellate/cluster/def', addr);
+    expect(antd.paid).toEqual(['data']); // batched: no index upload yet
+    const ix = await archive.flush();
+    expect(antd.paid).toEqual(['data', 'data', 'data']); // the index, then the signed record (every published record is archived)
+    const recs = indexRecords(store);
+    expect(recs).toHaveLength(1);
+    expect(recs[0].rec.agent_id).toBe(signer.agentId);
+    expect((recs[0].rec.body as any).address).toBe(ix);
+    expect(await archive.flush()).toBeNull(); // nothing changed: nothing paid
+    // A restart: a fresh archive on the same records finds the pointers, with no pointer routes on antd.
+    const again = autonomiHub(antd.url, signer, store);
+    expect(await again.archive.getPointer('constellate/cluster/abc')).toBe(addr);
+    expect((await again.archive.status()).index).toBe(ix);
+  });
+
+  it('believes only an index record signed by this computer\'s own key', async () => {
+    const antd = await antdStandIn();
+    const store = new RecordStore();
+    const mine = autonomiHub(antd.url, LocalSigner.generate(), store);
+    const addr = await mine.archive.put(new TextEncoder().encode('mine'));
+    await mine.archive.setPointer('constellate/manifest', addr);
+    const ix = await mine.archive.flush();
+    // Another computer publishes a newer index pointing elsewhere; its record reaches this store.
+    const otherStore = new RecordStore();
+    const other = autonomiHub(antd.url, LocalSigner.generate(), otherStore);
+    const theirs = await other.archive.put(new TextEncoder().encode('theirs'));
+    await other.archive.setPointer('constellate/manifest', theirs);
+    await other.archive.flush();
+    for (const r of indexRecords(otherStore)) store.add(r.rec);
+    expect(indexRecords(store)).toHaveLength(2);
+    expect(latestIndexAddress(indexRecords(store), new Set([mine.signer.agentId]))).toBe(ix);
+    // A newer record that claims this computer's key but wasn't signed by it is refused when read.
+    const forged = { ...indexRecords(store).find((r) => r.rec.agent_id === mine.signer.agentId)!.rec };
+    forged.body = { ...(forged.body as object), address: theirs };
+    forged.created = new Date(Date.now() + 60_000).toISOString();
+    expect(latestIndexAddress([{ rec: forged }, ...indexRecords(store)], new Set([mine.signer.agentId]))).toBe(ix);
+    const restarted = autonomiHub(antd.url, mine.signer, store);
+    expect(await restarted.archive.getPointer('constellate/manifest')).toBe(addr);
   });
 });

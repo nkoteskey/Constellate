@@ -60,7 +60,7 @@ export class SelfStore {
     let atto: string | null = null;
     if (auto && bytes) {
       const url = (process.env.ANTD_URL ?? 'http://127.0.0.1:8082').replace(/\/$/, '');
-      const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: Buffer.alloc(bytes, 0x5a).toString('base64'), payment_mode: 0 }) }).catch(() => null);
+      const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: Buffer.alloc(bytes, 0x5a).toString('base64'), payment_mode: 'auto' }) }).catch(() => null);
       const j = r?.ok ? ((await r.json().catch(() => ({}))) as { cost?: string }) : {};
       atto = typeof j.cost === 'string' && /^\d+$/.test(j.cost) ? j.cost : null;
     }

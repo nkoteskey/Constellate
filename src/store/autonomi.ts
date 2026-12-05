@@ -1,27 +1,57 @@
 import { Archive } from './archive.js';
+import { verifyRecord, type SignedRecord } from '../core/record.js';
 
 /**
  * Permanent storage on the Autonomi network, through the local `antd` daemon's
- * REST API (the same calls the official @withautonomi/antd client makes:
- * /v1/data/public, /v1/data/cost, /v1/pointers, /v1/wallet). The daemon holds
- * the wallet (ANT for storage, ETH for gas, on Arbitrum One) and the pointer
- * key; Constellate holds neither.
+ * REST API (antd v0.11: /health, /v1/data/public, /v1/data/cost, /v1/wallet).
+ * The daemon holds the wallet (ANT for storage, ETH for gas, on Arbitrum One);
+ * Constellate never holds it.
  *
- * Safety: every upload is priced first and refused past a daily cap; pointer
- * writes are paid, so the named pointers live in one index object, written
- * behind ONE Autonomi pointer and flushed in batches, never retried
- * automatically (the daemon's docs: "pays on every call, do not retry").
+ * Safety:
+ * - The daemon must be on Autonomi mainnet (`/health`: network "default",
+ *   evm_network "arbitrum-one") before anything is paid.
+ * - Every upload is priced first and refused past a daily cap, then read back
+ *   and compared byte for byte before it counts as stored.
+ * - Named pointers (the library manifest, the latest summary per cluster) live
+ *   in one index object. The index is immutable like everything else on
+ *   Autonomi: each new version is a new upload, written in batches (at most
+ *   every 10 minutes by default) and never retried automatically (the daemon's
+ *   docs: "pays on every call, do not retry"). Where the newest index is, is a
+ *   record this computer signs (`archive_index`), so it travels like any other
+ *   record, and only this computer's own signature is believed when reading it.
+ *
  * OFF unless CONSTELLATE_ARCHIVE=autonomi (see docs/MAINNET.md).
  */
+export type PaymentMode = 'auto' | 'merkle' | 'single';
+
 export interface AutonomiOptions {
   url?: string;
-  /** Address of the Autonomi pointer this daemon holds the key for (`antd --pointer-keys`). */
-  indexPointer: string;
   /** Most a day's uploads may cost, in atto-ANT (decimal string). */
   dailyCapAtto: string;
-  /** Batch pointer updates: flush at most this often. */
+  /** Batch index updates: write a new index at most this often. */
   flushEveryMs?: number;
-  paymentMode?: number;
+  /** antd's payment_mode: "auto" (default), "merkle" or "single". antd answers 422 to anything but a string. */
+  paymentMode?: PaymentMode;
+  /** Refuse to pay unless antd is on Autonomi mainnet (network "default", evm_network "arbitrum-one"). Default true. */
+  requireMainnet?: boolean;
+}
+
+/** Where the newest index is: publish a new address, and read the newest one this computer signed. */
+export interface IndexRecords {
+  publish(address: string): Promise<void>;
+  latest(): string | null;
+}
+
+export const MAINNET = { network: 'default', evm_network: 'arbitrum-one' } as const;
+const ADDRESS = /^[0-9a-f]{64}$/;
+
+/** Why this antd /health answer isn't Autonomi mainnet, or null when it is. */
+export function networkProblem(health: Record<string, unknown> | null | undefined): string | null {
+  if (!health) return 'antd did not answer /health';
+  if (health.network !== MAINNET.network || health.evm_network !== MAINNET.evm_network) {
+    return `antd is on network "${String(health.network)}" with evm_network "${String(health.evm_network)}", not Autonomi mainnet ("${MAINNET.network}" on "${MAINNET.evm_network}"): start it with --network default and no EVM_NETWORK override`;
+  }
+  return null;
 }
 
 export class AutonomiArchive implements Archive {
@@ -32,17 +62,38 @@ export class AutonomiArchive implements Archive {
   private day = '';
   private spentToday = 0n;
   private attoPerByte = 0;
+  private network: Promise<void> | null = null;
+  private records: IndexRecords | null = null;
   readonly log: { at: string; what: string; atto: string }[] = [];
 
   constructor(private readonly o: AutonomiOptions) {
     this.url = (o.url ?? 'http://127.0.0.1:8082').replace(/\/$/, '');
   }
 
+  private get mode(): PaymentMode { return this.o.paymentMode ?? 'auto'; }
+
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
     const r = await fetch(this.url + path, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
     if (!r.ok) throw new Error(`autonomi ${r.status}: ${String(j.error ?? r.statusText)}`);
     return j as T;
+  }
+
+  /** The signed record that says where the newest index is (wired by the hub). */
+  attachIndexRecords(r: IndexRecords) { this.records = r; }
+
+  /** antd's /health, refused unless it is on Autonomi mainnet (when that is required). */
+  async checkNetwork(): Promise<Record<string, unknown>> {
+    const health = await this.call<Record<string, unknown>>('GET', '/health');
+    const problem = this.o.requireMainnet === false ? null : networkProblem(health);
+    if (problem) throw new Error(`autonomi: ${problem}; nothing was paid`);
+    return health;
+  }
+
+  /** Checked once before the first paid call; a failed check is asked again next time. */
+  private ensureNetwork() {
+    this.network ??= this.checkNetwork().then(() => undefined, (e) => { this.network = null; throw e; });
+    return this.network;
   }
 
   private budget(cost: bigint) {
@@ -52,32 +103,39 @@ export class AutonomiArchive implements Archive {
   }
 
   async put(bytes: Uint8Array): Promise<string> {
+    await this.ensureNetwork();
     const data = Buffer.from(bytes).toString('base64');
-    const quote = await this.call<{ cost: string }>('POST', '/v1/data/cost', { data, payment_mode: this.o.paymentMode ?? 0 });
+    const quote = await this.call<{ cost: string }>('POST', '/v1/data/cost', { data, payment_mode: this.mode });
     const cost = BigInt(quote.cost || '0');
     this.budget(cost);
-    const j = await this.call<{ address: string }>('POST', '/v1/data/public', { data, payment_mode: this.o.paymentMode ?? 0 });
+    const j = await this.call<{ address: string }>('POST', '/v1/data/public', { data, payment_mode: this.mode });
+    // Paid from here on: it counts against today's cap whatever the read-back finds.
     this.spentToday += cost;
     this.attoPerByte = Number(cost) / Math.max(1, bytes.length);
     this.log.push({ at: new Date().toISOString(), what: `put ${bytes.length} B → ${j.address}`, atto: cost.toString() });
+    if (typeof j.address !== 'string' || !ADDRESS.test(j.address)) throw new Error(`autonomi: antd returned an address that isn't 64 hex characters (${String(j.address)}); not recorded as stored`);
+    const back = await this.get(j.address);
+    if (!back || !Buffer.from(back).equals(Buffer.from(bytes))) throw new Error(`autonomi: reading ${j.address} back didn't return what was uploaded; not recorded as stored`);
     return j.address;
   }
 
   async get(address: string): Promise<Uint8Array | null> {
     try { return new Uint8Array(Buffer.from((await this.call<{ data: string }>('GET', `/v1/data/public/${address}`)).data, 'base64')); }
-    catch (e) { if (/ 404/.test((e as Error).message)) return null; throw e; }
+    catch (e) {
+      // antd answers 404, or 400 "… not found", when nothing is stored at the address.
+      const m = (e as Error).message;
+      if (/ 404/.test(m) || (/ 400/.test(m) && /not found/i.test(m))) return null;
+      throw e;
+    }
   }
 
   private async loadIndex() {
     if (this.index) return this.index;
-    try {
-      const { target } = await this.call<{ target: string }>('GET', `/v1/pointers/${this.o.indexPointer}/resolve`);
-      const raw = await this.get(target);
-      this.index = raw ? (JSON.parse(Buffer.from(raw).toString('utf8')) as { pointers: Record<string, string> }).pointers : {};
-    } catch (e) {
-      if (!/ 404/.test((e as Error).message)) throw e;
-      this.index = {}; // first run: the pointer doesn't exist yet
-    }
+    if (!this.records) throw new Error('autonomi: the index record isn\'t wired to a hub yet');
+    const at = this.records.latest();
+    const raw = at ? await this.get(at) : null;
+    if (at && !raw) throw new Error(`autonomi: the index at ${at} couldn't be read; not starting a new one over it`);
+    this.index = raw ? (JSON.parse(Buffer.from(raw).toString('utf8')) as { pointers: Record<string, string> }).pointers : {};
     return this.index;
   }
 
@@ -91,37 +149,51 @@ export class AutonomiArchive implements Archive {
     if (!this.timer) { this.timer = setTimeout(() => { this.timer = undefined; void this.flush().catch((e) => console.error(String(e))); }, this.o.flushEveryMs ?? 10 * 60_000); this.timer.unref?.(); }
   }
 
-  /** Write the index and move the one pointer to it. Paid; called in batches, never retried automatically. */
+  /** Upload the index (paid, in batches, never retried automatically) and sign the record that points at it. */
   async flush() {
     if (!this.dirty || !this.index) return null;
+    if (!this.records) throw new Error('autonomi: the index record isn\'t wired to a hub yet');
     this.dirty = false;
     const addr = await this.put(new TextEncoder().encode(JSON.stringify({ v: 1, app: 'constellate', pointers: this.index })));
-    await this.call('POST', '/v1/pointers/update', { owner: this.o.indexPointer, target: addr });
-    this.log.push({ at: new Date().toISOString(), what: `pointer ${this.o.indexPointer} → ${addr}`, atto: 'see daemon' });
+    await this.records.publish(addr);
+    this.log.push({ at: new Date().toISOString(), what: `index → ${addr}`, atto: '0' });
     return addr;
   }
 
   quote(bytes: number) { return Math.ceil(bytes * this.attoPerByte); }
 
   async status() {
-    const [health, wallet, balance, keys] = await Promise.all([
+    const [health, wallet, balance] = await Promise.all([
       this.call<Record<string, unknown>>('GET', '/health'),
       this.call<{ address: string }>('GET', '/v1/wallet/address').catch(() => null),
       this.call<{ balance: string; gas_balance: string }>('GET', '/v1/wallet/balance').catch(() => null),
-      this.call<{ keys?: { address: string }[] }>('GET', '/v1/pointers/keys').catch(() => null),
     ]);
-    const held = (keys?.keys ?? []).map((k) => k.address);
-    return { health, wallet: wallet?.address ?? null, ant_atto: balance?.balance ?? null, eth_wei: balance?.gas_balance ?? null, holds_index_pointer_key: held.includes(this.o.indexPointer), spent_today_atto: this.spentToday.toString(), daily_cap_atto: this.o.dailyCapAtto };
+    const problem = networkProblem(health);
+    return { health, mainnet: !problem, network_problem: problem, wallet: wallet?.address ?? null, ant_atto: balance?.balance ?? null, eth_wei: balance?.gas_balance ?? null, index: this.records?.latest() ?? null, spent_today_atto: this.spentToday.toString(), daily_cap_atto: this.o.dailyCapAtto };
   }
 
   approve() { return this.call<{ approved: boolean }>('POST', '/v1/wallet/approve', {}); }
+}
+
+/**
+ * The newest `archive_index` record signed by one of `owners` (this computer's keys), checked again here: a valid
+ * signature by that key and a 64-hex address. A record naming an index signed by anyone else is ignored.
+ */
+export function latestIndexAddress(records: Iterable<{ rec: SignedRecord<unknown> }>, owners: Set<string>, root?: (id: string) => SignedRecord<unknown> | undefined): string | null {
+  let best: SignedRecord<unknown> | null = null;
+  for (const { rec } of records) {
+    const b = rec.body as { type?: string; address?: string } | undefined;
+    if (rec.kind !== 'receipt' || b?.type !== 'archive_index' || !owners.has(rec.agent_id) || typeof b.address !== 'string' || !ADDRESS.test(b.address)) continue;
+    if (!verifyRecord(rec, { root }).ok) continue;
+    if (!best || rec.created > best.created || (rec.created === best.created && rec.id > best.id)) best = rec;
+  }
+  return best ? (best.body as { address: string }).address : null;
 }
 
 /** CONSTELLATE_ARCHIVE=autonomi turns it on; everything else must be set too, or it refuses to start. */
 export function autonomiFromEnv(env: NodeJS.ProcessEnv): AutonomiArchive | null {
   if (env.CONSTELLATE_ARCHIVE !== 'autonomi') return null;
   if (env.CONSTELLATE_MAINNET_APPROVED !== 'yes') throw new Error('Autonomi mainnet storage costs real money: set CONSTELLATE_MAINNET_APPROVED=yes as well');
-  if (!env.CONSTELLATE_AUTONOMI_POINTER) throw new Error('set CONSTELLATE_AUTONOMI_POINTER to the pointer address your antd holds a key for (ant pointer keygen; antd --pointer-keys)');
-  if (!env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO) throw new Error('set CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: the most a day of storage may cost, in atto-ANT');
-  return new AutonomiArchive({ url: env.ANTD_URL, indexPointer: env.CONSTELLATE_AUTONOMI_POINTER, dailyCapAtto: env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO });
+  if (!/^\d+$/.test(env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO ?? '')) throw new Error('set CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: the most a day of storage may cost, in atto-ANT');
+  return new AutonomiArchive({ url: env.ANTD_URL, dailyCapAtto: env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO! });
 }
