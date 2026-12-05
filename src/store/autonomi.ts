@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Archive } from './archive.js';
@@ -27,7 +27,13 @@ import { verifyRecord, type SignedRecord } from '../core/record.js';
  *   every 10 minutes by default) and never retried automatically (the daemon's
  *   docs: "pays on every call, do not retry"). Where the newest index is, is a
  *   record this computer signs (`archive_index`), so it travels like any other
- *   record, and only this computer's own signature is believed when reading it.
+ *   record, and only this computer's own keys are believed when reading it.
+ *   Those keys are remembered in a small state file with the newest index this
+ *   computer has seen, so a start without the network (signing with its offline
+ *   key) still finds the newest index, and writes no index at all rather than
+ *   start an incomplete one over history it can't see.
+ * - Every call to antd has a timeout; the day's totals are changed under a lock
+ *   file, so two processes on this computer can't both pass a cap.
  *
  * OFF unless CONSTELLATE_ARCHIVE=autonomi (see docs/MAINNET.md).
  */
@@ -50,19 +56,37 @@ export interface AutonomiOptions {
    * shares one day's caps. Without it the totals are this object's own.
    */
   ledgerFile?: string;
+  /**
+   * Which of this computer's keys sign its index records, and the newest index it has seen ({signers, last}), so a
+   * start with another key (offline, without x0x) still trusts the others and never writes over an index newer than
+   * the one it can see. Without it, only the keys the hub passes in count.
+   */
+  indexStateFile?: string;
 }
 
 /** Where the newest index is: publish a new address, and read the newest one this computer signed. */
 export interface IndexRecords {
   publish(address: string): Promise<void>;
-  latest(): string | null;
+  /** The newest index record signed by one of the hub's own keys or `extraSigners`. */
+  latest(extraSigners?: readonly string[]): IndexPointer | null;
+  /** True when this computer has archived before, so an empty index would drop that history. */
+  hasHistory?(): boolean;
 }
+export interface IndexPointer { address: string; created: string }
+interface IndexState { signers: string[]; last?: IndexPointer }
 
 export const MAINNET = { network: 'default', evm_network: 'arbitrum-one' } as const;
 export const PAYMENT_MODES: readonly PaymentMode[] = ['auto', 'merkle', 'single'];
 
 /** A daily cap said no before anything was paid. */
 export class BudgetRefused extends Error {}
+
+/** How long a call to antd may take: a paid upload can take minutes, everything else is quick. */
+const CALL_TIMEOUT_MS = 60_000;
+const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+/** Gas is quoted, then paid at the price when the transaction lands: half again as much is reserved. */
+export const GAS_MARGIN = { num: 3n, den: 2n } as const;
+const DIGITS = /^\d+$/;
 
 /** What antd reports it paid, when it reports a whole number; otherwise what was quoted. */
 function paidAmount(reported: unknown, quoted: bigint): bigint {
@@ -100,15 +124,57 @@ export class AutonomiArchive implements Archive {
 
   private get mode(): PaymentMode { return this.o.paymentMode ?? 'auto'; }
 
-  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const r = await fetch(this.url + path, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  private async call<T>(method: string, path: string, body?: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
+    const r = await fetch(this.url + path, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
     if (!r.ok) throw new Error(`autonomi ${r.status}: ${String(j.error ?? r.statusText)}`);
     return j as T;
   }
 
   /** The signed record that says where the newest index is (wired by the hub). */
-  attachIndexRecords(r: IndexRecords) { this.records = r; }
+  attachIndexRecords(r: IndexRecords) {
+    this.records = r;
+    // An install from before the state file: remember the newest index the hub's keys can see now.
+    try { const st = this.indexState(); if (!st.last) this.noteIndex(r.latest(st.signers)); } catch (e) { console.error(String(e)); }
+  }
+
+  private indexState(): IndexState {
+    const f = this.o.indexStateFile;
+    if (!f || !existsSync(f)) return { signers: [] };
+    let j: { signers?: unknown; last?: { address?: unknown; created?: unknown } };
+    try { j = JSON.parse(readFileSync(f, 'utf8')); } catch { throw new Error(`autonomi: the index state ${f} can't be read; not writing pointers`); }
+    const signers = Array.isArray(j.signers) ? j.signers.filter((x): x is string => typeof x === 'string') : [];
+    const l = j.last;
+    const last = l && typeof l.address === 'string' && ADDRESS.test(l.address) && typeof l.created === 'string' ? { address: l.address, created: l.created } : undefined;
+    return { signers, last };
+  }
+
+  private saveIndexState(st: IndexState) {
+    const f = this.o.indexStateFile;
+    if (!f) return;
+    mkdirSync(dirname(f), { recursive: true });
+    const tmp = `${f}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(st) + '\n');
+    renameSync(tmp, f);
+  }
+
+  /** This computer's keys whose index records are believed, kept across restarts and offline starts. */
+  indexSigners(): string[] { try { return this.indexState().signers; } catch { return []; } }
+
+  /** Remember more of this computer's own keys as index signers. */
+  rememberIndexSigners(ids: Iterable<string>) {
+    if (!this.o.indexStateFile) return;
+    const st = this.indexState();
+    const add = [...new Set(ids)].filter((id) => ADDRESS.test(id) && !st.signers.includes(id));
+    if (add.length) this.saveIndexState({ ...st, signers: [...st.signers, ...add] });
+  }
+
+  /** Remember the newest trusted index this computer has seen, so nothing older is ever written over it. */
+  private noteIndex(p: IndexPointer | null) {
+    if (!p || !this.o.indexStateFile) return;
+    const st = this.indexState();
+    if (!st.last || p.created > st.last.created) this.saveIndexState({ ...st, last: p });
+  }
 
   /** antd's /health, refused unless it is on Autonomi mainnet (when that is required). */
   async checkNetwork(): Promise<Record<string, unknown>> {
@@ -150,10 +216,37 @@ export class AutonomiArchive implements Archive {
   }
 
   /**
-   * Both of today's caps, checked and then counted before anything is paid (synchronously, so uploads running at
-   * once can't both pass). A refusal changes neither total. Returns the day it was counted against.
+   * Run `fn` holding the ledger's lock file (created exclusively), so two processes on this computer never read the
+   * same total and both pay. A lock left by a process that died is taken over after 30 seconds; if the lock can't be
+   * had, nothing is paid.
    */
-  private reserve(cost: bigint, gas: bigint): string {
+  private withLedgerLock<T>(fn: () => T): T {
+    const f = this.o.ledgerFile;
+    if (!f) return fn();
+    const lock = `${f}.lock`;
+    try { mkdirSync(dirname(f), { recursive: true }); } catch (e) { throw new BudgetRefused(`autonomi: couldn't reach the spending ledger (${(e as Error).message}); nothing was paid`); }
+    const nap = new Int32Array(new SharedArrayBuffer(4));
+    let fd: number | null = null;
+    for (let i = 0; fd === null; i++) {
+      try { fd = openSync(lock, 'wx'); }
+      catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw new BudgetRefused(`autonomi: couldn't lock the spending ledger (${(e as Error).message}); nothing was paid`);
+        try { if (Date.now() - statSync(lock).mtimeMs > 30_000) { unlinkSync(lock); continue; } } catch { continue; }
+        if (i >= 300) throw new BudgetRefused(`autonomi: the spending ledger is locked by another process (${lock}); nothing was paid`);
+        Atomics.wait(nap, 0, 0, 10);
+      }
+    }
+    try { return fn(); } finally { closeSync(fd); try { unlinkSync(lock); } catch { /* already gone */ } }
+  }
+
+  /**
+   * Both of today's caps, checked and then counted before anything is paid (synchronously and under the ledger's
+   * lock, so uploads running at once, in this process or another, can't both pass). A refusal changes neither
+   * total. Returns the day it was counted against.
+   */
+  private reserve(cost: bigint, gas: bigint): string { return this.withLedgerLock(() => this.reserveLocked(cost, gas)); }
+
+  private reserveLocked(cost: bigint, gas: bigint): string {
     this.loadToday();
     if (this.spentToday + cost > BigInt(this.o.dailyCapAtto)) throw new BudgetRefused(`autonomi: today's storage budget (${this.o.dailyCapAtto} atto-ANT) would be exceeded; nothing was paid`);
     if (this.gasToday + gas > BigInt(this.o.dailyGasCapWei)) throw new BudgetRefused(`autonomi: today's gas budget (${this.o.dailyGasCapWei} wei) would be exceeded; nothing was paid`);
@@ -168,27 +261,56 @@ export class AutonomiArchive implements Archive {
   private settle(day: string, dAtto: bigint, dGas: bigint) {
     if (!dAtto && !dGas) return;
     try {
-      this.loadToday();
-      if (this.day !== day) return;
-      this.spentToday = this.spentToday + dAtto < 0n ? 0n : this.spentToday + dAtto;
-      this.gasToday = this.gasToday + dGas < 0n ? 0n : this.gasToday + dGas;
-      this.saveToday();
-    } catch (e) { console.error(String(e)); } // the quote stays counted: the safe side
+      this.withLedgerLock(() => {
+        this.loadToday();
+        if (this.day !== day) return;
+        this.spentToday = this.spentToday + dAtto < 0n ? 0n : this.spentToday + dAtto;
+        this.gasToday = this.gasToday + dGas < 0n ? 0n : this.gasToday + dGas;
+        this.saveToday();
+      });
+    } catch (e) { console.error(String(e)); } // the reservation stays counted: the safe side
+  }
+
+  /**
+   * The free price of `data`, refused unless antd gave both amounts as whole numbers: a quote that leaves either out
+   * can't be checked against a cap. The gas is reserved with a margin over the quote (GAS_MARGIN).
+   */
+  private async priced(data: string): Promise<{ cost: bigint; gas: bigint }> {
+    const q = await this.call<{ cost?: unknown; estimated_gas_cost_wei?: unknown }>('POST', '/v1/data/cost', { data, payment_mode: this.mode });
+    if (typeof q.cost !== 'string' || !DIGITS.test(q.cost) || typeof q.estimated_gas_cost_wei !== 'string' || !DIGITS.test(q.estimated_gas_cost_wei)) {
+      throw new BudgetRefused(`autonomi: antd's quote didn't give both the storage cost and the gas as whole numbers (cost ${JSON.stringify(q.cost)}, gas ${JSON.stringify(q.estimated_gas_cost_wei)}), so it can't be checked against the daily caps; nothing was paid`);
+    }
+    const g = BigInt(q.estimated_gas_cost_wei);
+    return { cost: BigInt(q.cost), gas: (g * GAS_MARGIN.num + GAS_MARGIN.den - 1n) / GAS_MARGIN.den };
+  }
+
+  /**
+   * Free: whether `bytes` would fit in what is left of today's caps (mainnet checked and priced; nothing reserved or
+   * paid). For deciding before taking someone's money; `put` checks again for real.
+   */
+  async fits(bytes: Uint8Array): Promise<{ ok: true } | { ok: false; reason: string }> {
+    try {
+      await this.ensureNetwork();
+      const { cost, gas } = await this.priced(Buffer.from(bytes).toString('base64'));
+      this.withLedgerLock(() => this.loadToday());
+      if (this.spentToday + cost > BigInt(this.o.dailyCapAtto)) return { ok: false, reason: 'today\'s storage budget would be exceeded' };
+      if (this.gasToday + gas > BigInt(this.o.dailyGasCapWei)) return { ok: false, reason: 'today\'s gas budget would be exceeded' };
+      return { ok: true };
+    } catch (e) { return { ok: false, reason: (e as Error).message }; }
   }
 
   async put(bytes: Uint8Array): Promise<string> {
     await this.ensureNetwork();
     const data = Buffer.from(bytes).toString('base64');
-    const quote = await this.call<{ cost: string; estimated_gas_cost_wei?: string }>('POST', '/v1/data/cost', { data, payment_mode: this.mode });
-    const cost = BigInt(quote.cost || '0');
-    const gasQuoted = BigInt(quote.estimated_gas_cost_wei || '0');
+    const { cost, gas: gasReserved } = await this.priced(data);
     // Counted before paying, and left counted if the upload fails: a failed upload can still have paid.
-    const day = this.reserve(cost, gasQuoted);
-    const j = await this.call<{ address: string; payment_mode_used?: string; storage_cost_atto?: string; gas_cost_wei?: string }>('POST', '/v1/data/public', { data, payment_mode: this.mode });
+    const day = this.reserve(cost, gasReserved);
+    const j = await this.call<{ address: string; payment_mode_used?: string; storage_cost_atto?: string; gas_cost_wei?: string }>('POST', '/v1/data/public', { data, payment_mode: this.mode }, UPLOAD_TIMEOUT_MS);
     // Paid: it counts against today's caps whatever the read-back finds. antd v0.11's /v1/data/public reports no
-    // amounts, so the quote is what's counted; if a later antd reports what was actually paid, that is.
-    const paid = paidAmount(j.storage_cost_atto, cost), gas = paidAmount(j.gas_cost_wei, gasQuoted);
-    this.settle(day, paid - cost, gas - gasQuoted);
+    // amounts, so the quote (the gas with its margin) is what's counted; if a later antd reports what was actually
+    // paid, that is.
+    const paid = paidAmount(j.storage_cost_atto, cost), gas = paidAmount(j.gas_cost_wei, gasReserved);
+    this.settle(day, paid - cost, gas - gasReserved);
     this.attoPerByte = Number(paid) / Math.max(1, bytes.length);
     this.log.push({ at: new Date().toISOString(), what: `put ${bytes.length} B → ${j.address}${j.payment_mode_used ? ` (${j.payment_mode_used})` : ''}`, atto: paid.toString(), gas_wei: gas.toString() });
     if (typeof j.address !== 'string' || !ADDRESS.test(j.address)) throw new Error(`autonomi: antd returned an address that isn't 64 hex characters (${String(j.address)}); not recorded as stored`);
@@ -210,10 +332,16 @@ export class AutonomiArchive implements Archive {
   private async loadIndex() {
     if (this.index) return this.index;
     if (!this.records) throw new Error('autonomi: the index record isn\'t wired to a hub yet');
-    const at = this.records.latest();
-    const raw = at ? await this.get(at) : null;
-    if (at && !raw) throw new Error(`autonomi: the index at ${at} couldn't be read; not starting a new one over it`);
+    const st = this.indexState();
+    const at = this.records.latest(st.signers);
+    // Never start from an index older than one this computer has seen, or from nothing over archived history: the
+    // next index would drop what the newer one points at, for good. Usually this start can't see the key that signed.
+    if (st.last && (!at || at.created < st.last.created)) throw new Error(`autonomi: the newest index this computer has seen (${st.last.address}, ${st.last.created}) isn't among the records it trusts${at ? ` (the newest it trusts is from ${at.created})` : ''}; not reading or writing pointers until it is (start with the x0x identity that signed it)`);
+    if (!at && this.records.hasHistory?.()) throw new Error('autonomi: this computer has archived before but sees no index record it trusts; not starting an empty index over that history (start with the x0x identity that signed it)');
+    const raw = at ? await this.get(at.address) : null;
+    if (at && !raw) throw new Error(`autonomi: the index at ${at.address} couldn't be read; not starting a new one over it`);
     this.index = raw ? (JSON.parse(Buffer.from(raw).toString('utf8')) as { pointers: Record<string, string> }).pointers : {};
+    this.noteIndex(at);
     return this.index;
   }
 
@@ -241,8 +369,16 @@ export class AutonomiArchive implements Archive {
       throw e;
     }
     await this.records.publish(addr);
+    const now = this.records.latest(this.indexSigners());
+    if (now?.address === addr) this.noteIndex(now);
     this.log.push({ at: new Date().toISOString(), what: `index → ${addr}`, atto: '0' });
     return addr;
+  }
+
+  /** Write a pending index change now, not at the next batch (the library's daily upload, and shutting down). */
+  async close() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    return this.flush();
   }
 
   quote(bytes: number) { return Math.ceil(bytes * this.attoPerByte); }
@@ -255,10 +391,14 @@ export class AutonomiArchive implements Archive {
     ]);
     const problem = networkProblem(health);
     try { this.loadToday(); } catch { /* shown as this process's totals */ }
-    return { health, mainnet: !problem, network_problem: problem, wallet: wallet?.address ?? null, ant_atto: balance?.balance ?? null, eth_wei: balance?.gas_balance ?? null, index: this.records?.latest() ?? null, spent_today_atto: this.spentToday.toString(), daily_cap_atto: this.o.dailyCapAtto, gas_spent_today_wei: this.gasToday.toString(), daily_gas_cap_wei: this.o.dailyGasCapWei, payment_mode: this.mode };
+    return { health, mainnet: !problem, network_problem: problem, wallet: wallet?.address ?? null, ant_atto: balance?.balance ?? null, eth_wei: balance?.gas_balance ?? null, index: this.records?.latest(this.indexSigners())?.address ?? null, spent_today_atto: this.spentToday.toString(), daily_cap_atto: this.o.dailyCapAtto, gas_spent_today_wei: this.gasToday.toString(), daily_gas_cap_wei: this.o.dailyGasCapWei, payment_mode: this.mode };
   }
 
-  approve() { return this.call<{ approved: boolean }>('POST', '/v1/wallet/approve', {}); }
+  /** Let antd's wallet spend for storage (on-chain): only once antd is checked, now, to be on Autonomi mainnet. */
+  async approve() {
+    await this.checkNetwork();
+    return this.call<{ approved: boolean }>('POST', '/v1/wallet/approve', {});
+  }
 }
 
 /**
@@ -266,6 +406,11 @@ export class AutonomiArchive implements Archive {
  * signature by that key and a 64-hex address. A record naming an index signed by anyone else is ignored.
  */
 export function latestIndexAddress(records: Iterable<{ rec: SignedRecord<unknown> }>, owners: Set<string>, root?: (id: string) => SignedRecord<unknown> | undefined): string | null {
+  return latestIndex(records, owners, root)?.address ?? null;
+}
+
+/** As latestIndexAddress, with when that record was signed. */
+export function latestIndex(records: Iterable<{ rec: SignedRecord<unknown> }>, owners: Set<string>, root?: (id: string) => SignedRecord<unknown> | undefined): IndexPointer | null {
   let best: SignedRecord<unknown> | null = null;
   for (const { rec } of records) {
     const b = rec.body as { type?: string; address?: string } | undefined;
@@ -273,7 +418,7 @@ export function latestIndexAddress(records: Iterable<{ rec: SignedRecord<unknown
     if (!verifyRecord(rec, { root }).ok) continue;
     if (!best || rec.created > best.created || (rec.created === best.created && rec.id > best.id)) best = rec;
   }
-  return best ? (best.body as { address: string }).address : null;
+  return best ? { address: (best.body as { address: string }).address, created: best.created } : null;
 }
 
 /** CONSTELLATE_ARCHIVE=autonomi turns it on; everything else must be set too, or it refuses to start. */
@@ -285,5 +430,5 @@ export function autonomiFromEnv(env: NodeJS.ProcessEnv): AutonomiArchive | null 
   const mode = env.CONSTELLATE_AUTONOMI_PAYMENT_MODE?.trim() || 'auto';
   if (!(PAYMENT_MODES as readonly string[]).includes(mode)) throw new Error(`CONSTELLATE_AUTONOMI_PAYMENT_MODE must be one of ${PAYMENT_MODES.join(', ')}`);
   const home = env.CONSTELLATE_HOME ?? join(homedir(), '.constellate');
-  return new AutonomiArchive({ url: env.ANTD_URL, dailyCapAtto: env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO!, dailyGasCapWei: env.CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI!, paymentMode: mode as PaymentMode, ledgerFile: join(home, 'autonomi-spend.json') });
+  return new AutonomiArchive({ url: env.ANTD_URL, dailyCapAtto: env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO!, dailyGasCapWei: env.CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI!, paymentMode: mode as PaymentMode, ledgerFile: join(home, 'autonomi-spend.json'), indexStateFile: join(home, 'autonomi-index.json') });
 }

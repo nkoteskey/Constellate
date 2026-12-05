@@ -85,10 +85,14 @@ export class Keeper {
     const bytes = makeBundle(p.records, batches);
     const auto = this.hub.archive instanceof AutonomiArchive ? this.hub.archive : null;
     const logFrom = auto?.log.length ?? 0;
+    // Read first, and strictly: a library that can't be read is never replaced by one that forgets its bundles.
+    const prev = await this.manifest(true);
     const addr = await this.hub.archive.put(bytes);
-    const prev = await this.manifest();
     const m: Manifest = { v: 1, app: 'constellate-library', updated: new Date().toISOString(), bundles: [...(prev?.bundles ?? []), { addr, count: p.records.length, bytes: bytes.length, at: new Date().toISOString() }] };
     await this.hub.archive.put(canonicalBytes(m)).then((ma) => this.hub.archive.setPointer(LIBRARY_POINTER, ma));
+    // The pointer is only reachable once the index naming it is written: write it now (paid archives batch index
+    // writes), before these records are marked archived, so an early exit can't leave them marked but unreachable.
+    await this.hub.archive.flush?.();
     const atto = auto ? auto.log.slice(logFrom).reduce((n, e) => n + (/^\d+$/.test(e.atto) ? BigInt(e.atto) : 0n), 0n) : 0n;
     const was = this.state();
     this.save({ archived: [...was.archived, ...p.records.map((r) => r.id)], bundles: { ...was.bundles, ...Object.fromEntries(p.records.map((r) => [r.id, addr])) } });
@@ -110,11 +114,15 @@ export class Keeper {
     return r && (archive === 'autonomi' || archive === 'local') ? { address, archive, receipt: r.rec.id } : undefined;
   }
 
-  private async manifest(): Promise<Manifest | null> {
-    const addr = await this.hub.archive.getPointer(LIBRARY_POINTER).catch(() => null);
+  private async manifest(strict = false): Promise<Manifest | null> {
+    const addr = strict ? await this.hub.archive.getPointer(LIBRARY_POINTER) : await this.hub.archive.getPointer(LIBRARY_POINTER).catch(() => null);
     const b = addr ? await this.hub.archive.get(addr) : null;
+    if (strict && addr && !b) throw new Error(`library: the manifest at ${addr} couldn't be read; not uploading a new one that would drop it`);
     return b ? decodeCanonical<Manifest>(b) : null;
   }
+
+  /** Whether this computer has put anything in the library before. */
+  hasArchived() { return this.state().archived.length > 0; }
 
   /** A new computer pulls the whole library from the archive. Every record is verified and privacy-checked on the way in. */
   async restore() {

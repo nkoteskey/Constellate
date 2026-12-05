@@ -169,6 +169,8 @@ describe('USDC on Base from MetaMask', () => {
  * /v1/data/public reports no amounts paid, as in v0.11.
  */
 const QUOTED_GAS = { single: 150_000_000_000_000n, merkle: 50_000_000_000_000n };
+/** What is reserved and counted for that quote: half again as much (GAS_MARGIN), as antd v0.11 reports no gas paid. */
+const RESERVED = { single: QUOTED_GAS.single * 3n / 2n, merkle: QUOTED_GAS.merkle * 3n / 2n };
 const GAS = '1000000000000000000'; // 1 ETH: a gas cap that never binds unless a test says so
 const antdStandIn = async (o: { health?: Record<string, unknown>; corrupt?: boolean } = {}) => {
   const chunks = new Map<string, string>(); const paid: string[] = []; const seen: unknown[] = [];
@@ -211,17 +213,17 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
   it('counts gas against its own daily cap and refuses before paying, even with ANT to spare', async () => {
     const antd = await antdStandIn();
     // Room for two single-payment uploads' quoted gas, not three; the ANT cap is ample.
-    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(QUOTED_GAS.single * 2n) });
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single * 2n) });
     await a.put(new Uint8Array(10));
     await a.put(new Uint8Array(11));
-    expect((await a.status()).gas_spent_today_wei).toBe(String(QUOTED_GAS.single * 2n));
+    expect((await a.status()).gas_spent_today_wei).toBe(String(RESERVED.single * 2n));
     await expect(a.put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
     expect(antd.paid).toEqual(['data', 'data']);
-    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(QUOTED_GAS.single * 2n), spent_today_atto: '210', daily_gas_cap_wei: String(QUOTED_GAS.single * 2n) });
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single * 2n), spent_today_atto: '210', daily_gas_cap_wei: String(RESERVED.single * 2n) });
     // A new day starts both totals again.
     (a as any).day = '2000-01-01';
     await a.put(new Uint8Array(12));
-    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(QUOTED_GAS.single), spent_today_atto: '120' });
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single), spent_today_atto: '120' });
   });
 
   it('merkle, when chosen, is quoted, paid and counted in that mode', async () => {
@@ -229,7 +231,7 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000', dailyGasCapWei: GAS, paymentMode: 'merkle' });
     await a.put(new Uint8Array(5));
     expect(antd.seen).toEqual(['merkle', 'merkle']);
-    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(QUOTED_GAS.merkle), payment_mode: 'merkle' });
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.merkle), payment_mode: 'merkle' });
     expect(a.log[0].what).toMatch(/\(merkle\)$/);
   });
 
@@ -241,7 +243,7 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
       if (m === 'GET') return [200, { data: Buffer.from([1]).toString('base64') }];
       return [404, {}];
     });
-    const a = new AutonomiArchive({ url, dailyCapAtto: '1000', dailyGasCapWei: '1000' });
+    const a = new AutonomiArchive({ url, dailyCapAtto: '1000', dailyGasCapWei: '1500' });
     await a.put(new Uint8Array([1]));
     expect(await a.status()).toMatchObject({ spent_today_atto: '90', gas_spent_today_wei: '700' });
   });
@@ -250,7 +252,7 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const antd = await antdStandIn();
     const store = new RecordStore();
     // Gas for exactly one upload today.
-    const { archive } = autonomiHub(antd.url, LocalSigner.generate(), store, '100000', String(QUOTED_GAS.single));
+    const { archive } = autonomiHub(antd.url, LocalSigner.generate(), store, '100000', String(RESERVED.single));
     await archive.setPointer('constellate/manifest', 'b'.repeat(64));
     expect((archive as any).dirty).toBe(true);
     await archive.put(new Uint8Array(4)); // spends today's gas
@@ -258,14 +260,14 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     expect(antd.paid).toEqual(['data']);
     expect((archive as any).dirty).toBe(true);
     (archive as any).day = '2000-01-01'; // tomorrow: the batched change goes out
-    (archive as any).o.dailyGasCapWei = String(QUOTED_GAS.single * 4n);
+    (archive as any).o.dailyGasCapWei = String(RESERVED.single * 4n);
     expect(await archive.flush()).toMatch(/^[0-9a-f]{64}$/);
     expect(indexRecords(store)).toHaveLength(1);
   });
 
   it('counts the quote before paying: uploads at once can\'t pass a cap together, and a failed upload stays counted', async () => {
     const antd = await antdStandIn();
-    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(QUOTED_GAS.single) });
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single) });
     const both = await Promise.allSettled([a.put(new Uint8Array(10)), a.put(new Uint8Array(11))]);
     expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(String((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/gas budget .* nothing was paid/);
@@ -279,9 +281,9 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
       if (p === '/v1/data/public') { posts++; return [500, { error: 'payment sent, store failed' }]; }
       return [404, {}];
     });
-    const f = new AutonomiArchive({ url, dailyCapAtto: '100000', dailyGasCapWei: '1500' });
+    const f = new AutonomiArchive({ url, dailyCapAtto: '100000', dailyGasCapWei: '2000' });
     await expect(f.put(new Uint8Array([1]))).rejects.toThrow(/500/);
-    expect(await f.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: '1000' });
+    expect(await f.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: '1500' });
     await expect(f.put(new Uint8Array([2]))).rejects.toThrow(/gas budget .* nothing was paid/);
     expect(posts).toBe(1);
   });
@@ -289,13 +291,13 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
   it('keeps the day\'s totals in a ledger file, so a restart or a second process shares the same caps', async () => {
     const antd = await antdStandIn();
     const ledgerFile = join(mkdtempSync(join(tmpdir(), 'autonomi-ledger-')), 'autonomi-spend.json');
-    const caps = { url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(QUOTED_GAS.single * 2n), ledgerFile };
+    const caps = { url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single * 2n), ledgerFile };
     await new AutonomiArchive(caps).put(new Uint8Array(10));
     const today = new Date().toISOString().slice(0, 10);
-    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toEqual({ day: today, atto: '100', gas_wei: String(QUOTED_GAS.single) });
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toEqual({ day: today, atto: '100', gas_wei: String(RESERVED.single) });
     // A second archive (a restart, or `constellate library run` beside `serve`) sees the first one's spending.
     const again = new AutonomiArchive(caps);
-    expect(await again.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: String(QUOTED_GAS.single) });
+    expect(await again.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: String(RESERVED.single) });
     await again.put(new Uint8Array(11));
     await expect(new AutonomiArchive(caps).put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
     expect(antd.paid).toEqual(['data', 'data']);

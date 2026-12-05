@@ -1,11 +1,10 @@
-import type { IncomingMessage } from 'node:http';
-import { WebServer, HttpReply } from '../web/server.js';
+import { WebServer, HttpReply, fromThisComputer } from '../web/server.js';
 import { Hub } from '../hub/hub.js';
 import { CreditLedger } from './credits.js';
 import { FundingConfig, applyStripeEvent, claimUsdc, confirmPayout, stripeCheckout, verifyStripeSignature } from './funding.js';
 import { AutonomiArchive } from '../store/autonomi.js';
 
-const local = (req: IncomingMessage) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
+const local = fromThisComputer;
 const ownerOnly = () => new HttpReply(403, { error: 'only the machine running this hub can do that' });
 
 /** The latest payout address an identity signed for itself (a `payout_address` record). */
@@ -43,7 +42,7 @@ export function registerFundingRoutes(web: WebServer, hub: Hub, o: { ledger: Cre
       if (!verifyStripeSignature(String(req.headers['stripe-signature'] ?? ''), raw, stripe.webhookSecret)) return new HttpReply(400, { error: 'bad signature' });
       const credited = applyStripeEvent(ledger, JSON.parse(raw));
       return { received: true, credited };
-    });
+    }, { selfAuthenticated: true });
   }
 
   if (cfg.usdc) {

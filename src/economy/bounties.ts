@@ -67,6 +67,7 @@ export class Bounties {
   async award(requestId: string, answerId: string) {
     const req = this.request(requestId);
     if (req.rec.agent_id !== this.hub.node.agentId) throw new Error('only the asker can pick the answer');
+    if (this.view(req).accept === 'check') throw new Error('this bounty is paid to the first answer that passes its check; the asker doesn\'t pick');
     const money = recordMoney(req.rec.body);
     if (money !== this.money) throw new Error(`that bounty was offered in ${money} money; this computer now runs on ${this.money} money, so it isn't paid from here`);
     const a =this.hub.node.store.get(answerId);

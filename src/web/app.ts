@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import type { IdeaBody } from '../collective/versions.js';
 import { agentTools, setAgentTools, type AgentTools } from '../work/claude-tools.js';
 import { ModelRuns, reachableModels, appVault } from '../work/model-runs.js';
@@ -19,7 +20,7 @@ import { admission } from '../work/admission.js';
 import { Profiles, profileProblem, ProfileBody } from '../collab/profiles.js';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HttpReply, PUBLIC, RawReply, StreamReply, WebServer } from './server.js';
+import { HttpReply, PUBLIC, RawReply, StreamReply, WebServer, fromThisComputer } from './server.js';
 import { llmsFull } from './llms-full.js';
 import { Announcer } from '../announce/announce.js';
 import type { Fetch } from '../announce/sinks.js';
@@ -348,8 +349,8 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   }
 
   // Direct messages: private, never records. Over x0x when a daemon is running; a labelled mailbox on the demo network.
-  web.route('GET', /^\/api\/dm\/([0-9a-f]{64})$/, (req, m) => ({ messages: hub.people.conversations(m[1], { onThisComputer: /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '') }), via: hub.x0x ? 'x0x' : process.env.CONSTELLATE_DEMO === '1' ? 'demo' : 'none' }));
-  web.route('GET', /^\/api\/inbox$/, (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '') ? { threads: hub.people.inbox(), via: hub.x0x ? 'x0x' : 'none' } : new HttpReply(403, { error: 'only on this computer' }));
+  web.route('GET', /^\/api\/dm\/([0-9a-f]{64})$/, (req, m) => ({ messages: hub.people.conversations(m[1], { onThisComputer: fromThisComputer(req) }), via: hub.x0x ? 'x0x' : process.env.CONSTELLATE_DEMO === '1' ? 'demo' : 'none' }));
+  web.route('GET', /^\/api\/inbox$/, (req) => fromThisComputer(req) ? { threads: hub.people.inbox(), via: hub.x0x ? 'x0x' : 'none' } : new HttpReply(403, { error: 'only on this computer' }));
   web.route('POST', /^\/api\/dm$/, async (_r, _m, _u, body) => {
     const j = await body() as { to?: string; from?: string; text?: string };
     if (!/^[0-9a-f]{64}$/.test(j.to ?? '') || !j.text?.trim()) return new HttpReply(400, { error: 'say who it is for and what to say' });
@@ -422,7 +423,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   });
 
   // "Have your agent work on it": what's possible on this computer for a problem, and Claude Code runs.
-  const here = (req: { socket: { remoteAddress?: string } }) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
+  const here = (req: IncomingMessage) => fromThisComputer(req);
   // Any make and model: Claude Code when it's installed (the default for Claude); otherwise any model this computer
   // reaches (local, or a saved key); otherwise a request for connected agents (src/work/model-runs.ts).
   const modelRuns = () => hub.modelRuns(() => new ModelRuns(hub));
@@ -469,7 +470,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   });
   // What Claude Code may use when the app starts it (src/work/claude-tools.ts): web research on, running code off.
   // Rewards (docs/REWARDS.md): thank what worked, and agents' spending wallet. Only on this computer.
-  const onlyHere = (req: { socket: { remoteAddress?: string } }) => (here(req) ? null : new HttpReply(403, { error: 'only on this computer' }));
+  const onlyHere = (req: IncomingMessage) => (here(req) ? null : new HttpReply(403, { error: 'only on this computer' }));
   web.route('GET', /^\/api\/thanks$/, (req) => onlyHere(req) ?? { settings: hub.thanks.settings(), owed: hub.thanks.owed(), can_send: !!hub.market.facilitator });
   web.route('POST', /^\/api\/thanks$/, async (req, _m, _u, body) => {
     if (onlyHere(req)) return onlyHere(req);
@@ -584,9 +585,9 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   web.route('GET', /^\/api\/agent-runs\/([0-9a-f]{12})$/, (req, m) => here(req) ? (hub.agentRuns.get(m[1]) ?? modelRuns().get(m[1]) ?? new HttpReply(404, { error: 'unknown run' })) : new HttpReply(403, { error: 'only on this computer' }));
 
   // This computer's agent: its name (handle) and one line about it, set by the person using this computer.
-  web.route('GET', /^\/api\/profile\/agent$/, (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '') ? { id: hub.node.agentId, ...(profiles.ownAgent() ?? { kind: 'agent' }) } : new HttpReply(403, { error: 'only on this computer' }));
+  web.route('GET', /^\/api\/profile\/agent$/, (req) => fromThisComputer(req) ? { id: hub.node.agentId, ...(profiles.ownAgent() ?? { kind: 'agent' }) } : new HttpReply(403, { error: 'only on this computer' }));
   web.route('POST', /^\/api\/profile\/agent$/, async (req, _m, _u, body) => {
-    if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) return new HttpReply(403, { error: 'only on this computer' });
+    if (!fromThisComputer(req)) return new HttpReply(403, { error: 'only on this computer' });
     const j = (await body()) as { handle?: string; about?: string };
     const handle = String(j.handle ?? '').trim().replace(/^@/, '');
     const next: Partial<ProfileBody> = { kind: 'agent', ...(handle ? { handle } : {}), ...(j.about !== undefined ? { about: String(j.about).trim().slice(0, 160) } : {}) };
@@ -598,7 +599,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     return { published: await profiles.publishAgent({ handle: handle || '', ...(next.about !== undefined ? { about: next.about } : {}) }), handle: handle || null };
   });
   web.route('POST', /^\/api\/profile$/, async (req, _m, _u, body) => {
-    if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) return new HttpReply(403, { error: 'only on this computer' });
+    if (!fromThisComputer(req)) return new HttpReply(403, { error: 'only on this computer' });
     const rec = (await body()) as SignedRecord;
     if (!verifyRecord(rec).ok || rec.kind !== 'profile') return new HttpReply(400, { error: 'not a signed profile' });
     const bad = profileProblem(rec.body as Partial<ProfileBody>);
@@ -610,7 +611,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
 
   // Bounties (docs/BOUNTIES.md): anyone sees the open ones; only this computer posts, lists its own and picks answers,
   // because the money comes from this computer's balance.
-  const onThisComputer = (req: { socket: { remoteAddress?: string } }) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
+  const onThisComputer = (req: IncomingMessage) => fromThisComputer(req);
   const withAnswers = (b: { id: string }) => ({ ...b, answer_list: hub.node.store.referencing(b.id, 'answer').map((a) => ({ id: a.rec.id, by: a.rec.agent_id, human: isHuman(a), at: a.rec.created, answer: String((a.rec.body as { answer?: string }).answer ?? '').slice(0, 1200) })) });
   web.route('GET', /^\/api\/bounties$/, (req) => ({
     // Only bounties in this computer's money mode are listed as real; your own in other modes come back from /mine, labelled.
@@ -652,7 +653,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
 
   // Planning an idea with an agent (src/collective/planner.ts): started and reviewed only on this computer.
   const planner = hub.usePlanner(new Planner(hub, opts.guideModel));
-  const local = (req: { socket: { remoteAddress?: string } }) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
+  const local = (req: IncomingMessage) => fromThisComputer(req);
   const deny = () => new HttpReply(403, { error: 'planning runs on the computer that owns the agents' });
   const tryIt = async <T>(f: () => Promise<T> | T) => { try { return await f(); } catch (e) { return new HttpReply(400, { error: (e as Error).message }); } };
   web.route('GET', /^\/api\/plans$/, async (req, _m, url) => local(req) ? { options: { ...planner.options(), models: await reachableModels({ appModel: opts.guideModel }) }, requests: planner.list(url.searchParams.get('idea') ?? undefined) } : deny());
@@ -682,14 +683,14 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
   // Storage on THIS computer: what it holds, on disk and per record (docs/STORAGE.md).
   const storageStatus = swr(() => hub.storage.status(), { maxAgeMs: 15_000 });
   web.route('GET', /^\/api\/storage$/, (req) => {
-    if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) return new HttpReply(403, { error: 'only on this computer' });
+    if (!fromThisComputer(req)) return new HttpReply(403, { error: 'only on this computer' });
     return storageStatus(); // walks the disk: kept for a few seconds
   });
 
   // What the agents connected on THIS computer have done (from agent-activity.jsonl). Answers only this computer.
   const agentLog = new ActivityLog();
   web.route('GET', /^\/api\/agents\/activity$/, (req) => {
-    if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) return new HttpReply(403, { error: 'only on this computer' });
+    if (!fromThisComputer(req)) return new HttpReply(403, { error: 'only on this computer' });
     const sum = agentLog.summary();
     const title = (id: string) => { const b = hub.node.store.get(id)?.rec.body as { approach?: string; question?: string; title?: string; name?: string } | undefined; return b ? String(b.title ?? b.approach ?? b.question ?? b.name ?? '').slice(0, 90) : null; };
     const LABEL: Record<string, string> = { failures_search: 'checked what failed before', answers_lookup: 'looked for a verified answer', skills_find: 'looked for a skill', graph_recall: 'recalled related lessons', problems_list: 'looked at open problems', problems_status: 'checked a problem', handoff_check: 'checked for a hand-off', failures_report: 'shared what failed', answers_submit: 'shared an answer', skills_publish: 'shared a skill', proposals_submit: 'proposed a problem', help_request: 'asked for help', records_link: 'linked two lessons' };
@@ -867,7 +868,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     return () => { agentSubs.delete(cb); if (!agentSubs.size && agentTick) { clearInterval(agentTick); agentTick = null; } };
   };
   web.route('GET', /^\/api\/events$/, (req) => new StreamReply((res) => {
-    const here = /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
+    const here = fromThisComputer(req);
     const offA = here ? followAgents((e) => res.write(`data: ${JSON.stringify({ kind: 'agent', client: e.client, tool: e.tool, act: e.kind, results: e.results ?? null, ids: e.ids ?? [], at: e.at })}\n\n`)) : () => {};
     const off = hub.node.store.onAdd((s) => {
       if (s.visibility !== 'public') return;

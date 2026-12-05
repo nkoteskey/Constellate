@@ -12,6 +12,8 @@ export interface Archive {
   get(address: string): Promise<Uint8Array | null>;
   setPointer(name: string, address: string): Promise<void>;
   getPointer(name: string): Promise<string | null>;
+  /** Write pointer changes held for a batch now (a paid archive batches them); before shutting down. */
+  flush?(): Promise<unknown>;
   /** Storage cost estimate in the archive's smallest unit, for budgets and receipts. */
   quote(bytes: number): number;
   /**

@@ -17,7 +17,9 @@ export async function api(p, init) {
   inflight.set(g, (inflight.get(g) ?? 0) + 1);
   try {
     if (STATIC) return await staticApi(p, init);
-    const r = await fetch(p, init); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+    // Changes go as JSON: the server accepts nothing else, so a page on another site can't send them (src/web/server.ts).
+    const change = init && init.method && init.method !== 'GET';
+    const r = await fetch(p, change ? { ...init, headers: { 'content-type': 'application/json', ...(init.headers || {}) } } : init); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j;
   } finally { const n = (inflight.get(g) ?? 1) - 1; if (n > 0) inflight.set(g, n); else inflight.delete(g); }
 }
 export const post = (p, b) => (STATIC ? Promise.resolve() : fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).catch(() => {}));

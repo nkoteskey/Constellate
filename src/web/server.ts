@@ -14,6 +14,22 @@ export class StreamReply { constructor(readonly open: (res: ServerResponse) => v
 
 export type ApiHandler = (req: IncomingMessage, url: URL, body: () => Promise<any>) => Promise<unknown> | unknown;
 
+const LOOPBACK_PEER = /^(127\.|::1$|::ffff:127\.)/;
+const LOOPBACK_NAME = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
+const hostName = (host: string | undefined) => { try { return host ? new URL(`http://${host}`).hostname : ''; } catch { return ''; } };
+
+/**
+ * The request comes from this computer and was addressed to it: a loopback connection AND a loopback Host. A request
+ * forwarded by a tunnel or proxy on this computer arrives on loopback too, but carries the public name it was sent
+ * to, so it isn't the owner.
+ */
+export function fromThisComputer(req: IncomingMessage): boolean {
+  return LOOPBACK_PEER.test(req.socket.remoteAddress ?? '') && LOOPBACK_NAME.test(hostName(req.headers.host));
+}
+
+/** A route that proves who is calling by itself (a signed webhook, an x402 payment), so it may be called from anywhere. */
+export interface RouteOptions { selfAuthenticated?: boolean }
+
 const here = dirname(fileURLToPath(import.meta.url));
 export const PUBLIC = [join(here, 'public'), join(here, '../../src/web/public')].find((p) => existsSync(p)) ?? join(here, 'public');
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.txt': 'text/plain' };
@@ -24,8 +40,9 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
  */
 export class WebServer {
   private server?: Server;
-  readonly routes: { method: string; pattern: RegExp; fn: (req: IncomingMessage, m: RegExpMatchArray, url: URL, body: () => Promise<any>) => unknown }[] = [];
+  readonly routes: { method: string; pattern: RegExp; fn: (req: IncomingMessage, m: RegExpMatchArray, url: URL, body: () => Promise<any>) => unknown; opts: RouteOptions }[] = [];
   url = '';
+  private port = 0;
 
   constructor(readonly hub: Hub) {
     this.route('GET', /^\/api\/status$/, () => this.hub.status());
@@ -42,8 +59,23 @@ export class WebServer {
     });
   }
 
-  route(method: string, pattern: RegExp, fn: (req: IncomingMessage, m: RegExpMatchArray, url: URL, body: () => Promise<any>) => unknown) {
-    this.routes.push({ method, pattern, fn });
+  route(method: string, pattern: RegExp, fn: (req: IncomingMessage, m: RegExpMatchArray, url: URL, body: () => Promise<any>) => unknown, opts: RouteOptions = {}) {
+    this.routes.push({ method, pattern, fn, opts });
+  }
+
+  /**
+   * Anything that changes something is accepted only from this app, on this computer: addressed to this server by its
+   * loopback name and port (a page on another site can't make a browser send that, nor can DNS rebinding, whose Host
+   * is the attacker's name), from no other origin, and as JSON (which a page elsewhere can't send without asking
+   * first). Null when the request may go ahead.
+   */
+  private refuseChange(req: IncomingMessage): HttpReply | null {
+    const host = String(req.headers.host ?? '').toLowerCase();
+    if (![`127.0.0.1:${this.port}`, `localhost:${this.port}`, `[::1]:${this.port}`].includes(host)) return new HttpReply(403, { error: `changes are only accepted from the app on this computer (http://127.0.0.1:${this.port})` });
+    const origin = req.headers.origin;
+    if (origin !== undefined && origin.toLowerCase() !== `http://${host}`) return new HttpReply(403, { error: 'changes are only accepted from this app, not from another site' });
+    if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] ?? ''))) return new HttpReply(415, { error: 'send changes as application/json' });
+    return null;
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse) {
@@ -53,7 +85,8 @@ export class WebServer {
       const m = url.pathname.match(r.pattern);
       if (m && r.method === req.method) {
         try {
-          const out = await r.fn(req, m, url, body);
+          const refused = req.method === 'GET' || req.method === 'HEAD' || r.opts.selfAuthenticated ? null : this.refuseChange(req);
+          const out = refused ?? await r.fn(req, m, url, body);
           if (out instanceof RawReply) { res.writeHead(200, { 'content-type': out.type, 'cache-control': 'public, max-age=300' }); return res.end(out.body); }
           if (out instanceof StreamReply) { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' }); res.write(': open\n\n'); return out.open(res); }
           if (out instanceof HttpReply) { res.writeHead(out.status, { 'content-type': 'application/json', ...out.headers }); return res.end(JSON.stringify(out.body)); }
@@ -76,7 +109,8 @@ export class WebServer {
   async listen(port = 4747, host = '127.0.0.1') {
     this.server = createServer((q, s) => void this.handle(q, s));
     await new Promise<void>((r) => this.server!.listen(port, host, r));
-    this.url = `http://${host}:${(this.server.address() as AddressInfo).port}`;
+    this.port = (this.server.address() as AddressInfo).port;
+    this.url = `http://${host}:${this.port}`;
     return this;
   }
   async close() { this.server?.closeAllConnections(); await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r())); }
