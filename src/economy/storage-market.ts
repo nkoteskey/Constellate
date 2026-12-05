@@ -141,10 +141,10 @@ export class StorageMarket {
     }
   }
 
-  private ask(seller: string, msg: Record<string, unknown>, ms: number): Promise<Msg> {
+  private ask(seller: string, msg: Record<string, unknown>, ms: number, silence = 'the storing computer didn’t answer'): Promise<Msg> {
     const id = String(msg.id);
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { this.waiting.delete(id); reject(new Error('the storing computer didn’t answer')); }, ms);
+      const t = setTimeout(() => { this.waiting.delete(id); reject(new Error(silence)); }, ms);
       this.waiting.set(id, (m) => { clearTimeout(t); resolve(m); });
       this.transport!.send(seller, msg).catch((e) => { clearTimeout(t); this.waiting.delete(id); reject(e); });
     });
@@ -167,7 +167,9 @@ export class StorageMarket {
   /** Buyer, step 2: send the bundle with the signed authorization; returns where it was stored. */
   async pay(seller: string, id: string, bundle: Uint8Array, req: Requirements, auth: Authorization, signature: string) {
     const payment: PaymentPayload = { x402Version: 1, scheme: 'exact', network: 'base', payload: { signature, authorization: auth } };
-    const m = await this.ask(seller, { t: 'store.pay', id, bundle: Buffer.from(bundle).toString('base64'), payment }, 180_000);
+    // Once the authorization is sent the seller may settle it, so no answer means the payment's outcome is unknown.
+    const m = await this.ask(seller, { t: 'store.pay', id, bundle: Buffer.from(bundle).toString('base64'), payment }, 180_000,
+      `the storing computer didn’t answer, so the payment’s outcome is unknown: check on Base whether the authorization with nonce ${auth.nonce} from ${auth.from} was used before paying again`);
     if (m.t !== 'store.done') throw new Error(String(m.reason ?? 'not stored'));
     // Check it ourselves where we can read Autonomi; otherwise say it isn't checked yet.
     const back = await this.hub.archive.get(String(m.address)).catch(() => null);

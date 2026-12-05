@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -106,9 +106,13 @@ describe('storing for others', () => {
 
 describe('storing for others: the buyer pays before the seller pays for the upload', () => {
   /** A seller whose archive counts its uploads and can say a bundle doesn't fit today's caps or fail to upload. */
+  const restore: (() => void)[] = [];
+  afterEach(() => { for (const r of restore.splice(0)) r(); });
   async function market(facOpts: { settle?: boolean; settleTimesOut?: boolean }, archiveOpts: { fits?: boolean; putFails?: boolean } = {}) {
     const home = mkdtempSync(join(tmpdir(), 'market-order-'));
-    process.env.CONSTELLATE_HOME = home; // where the unstored-sales list goes
+    const was = process.env.CONSTELLATE_HOME;
+    process.env.CONSTELLATE_HOME = home; // where the unstored-sales list goes; put back after each test
+    restore.push(() => { if (was === undefined) delete process.env.CONSTELLATE_HOME; else process.env.CONSTELLATE_HOME = was; });
     const shared = new LocalArchive(join(home, 'autonomi'));
     const puts: string[] = []; let armed = false; // failures start once the buyer pays
     const sellerArchive = Object.assign(Object.create(shared), {

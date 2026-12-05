@@ -198,8 +198,11 @@ What happens on every upload:
   fails stays counted (a failed upload can still have paid). Both totals are
   kept in `autonomi-spend.json` in the Constellate home folder, so a restart,
   or `constellate library run` beside `serve`, counts against the same day; a
-  lock file beside it keeps two processes from both passing a cap. They start
-  again at midnight UTC.
+  lock file beside it (`autonomi-spend.json.lock`) keeps two processes from
+  both passing a cap. A lock left by a crashed process is taken over after 30
+  seconds, by one waiter at a time (`autonomi-spend.json.lock.takeover`); if a
+  crash ever leaves that takeover file behind, uploads refuse, naming it, until
+  you delete it. They start again at midnight UTC.
 - After paying, it is read back and compared byte for byte before it counts as
   stored. A paid upload is never retried automatically, except the index: one
   that fails, even after paying, stays pending and is written (and paid for)
