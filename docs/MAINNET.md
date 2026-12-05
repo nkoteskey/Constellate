@@ -9,12 +9,17 @@ Secrets go in the encrypted key vault on that machine, typed at a hidden prompt.
 They are never stored in git, in records, in `serve.env` or in the browser.
 
 ```sh
-constellate keys set stripe           # sk_test_… in test mode, sk_live_… in live
-constellate keys set stripe-webhook   # whsec_… from the webhook below
 constellate keys set cdp              # only with CONSTELLATE_X402_FACILITATOR=cdp (section 6)
+constellate keys set stripe           # test mode only for now (sections 1–3 are paused)
+constellate keys set stripe-webhook   # whsec_… from the webhook below
 ```
 
-## 1. Credit funded by card (Stripe)
+> **Paused for live money, pending a redesign: sections 1–3** (credit bought by
+> card or USDC deposit to this computer's owner, then paid out to
+> contributors). Try them in test mode only; don't turn them on with
+> `CONSTELLATE_PAYMENTS=live`. Everything from section 4 on is unaffected.
+
+## 1. Credit funded by card (Stripe) (paused for live)
 
 1. In the Stripe Dashboard, create an API key (test mode first).
 2. Get webhooks to the hub, one of two ways:
@@ -46,7 +51,7 @@ per payment, even if Stripe sends the webhook again. Stripe can't currently turn
 a card payment into USDC on-chain, so card top-ups become credit here, and
 payouts happen in USDC (below).
 
-## 2. Credit funded by USDC from MetaMask (Base)
+## 2. Credit funded by USDC from MetaMask (Base) (paused for live)
 
 Set `CONSTELLATE_USDC_DEPOSIT_ADDRESS=0x…`, your MetaMask account. The page asks
 the person's MetaMask to:
@@ -63,7 +68,7 @@ decimals, the same unit as the app's micro-dollars.
 - USDC on Base: `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` (chain 8453)
 - USDC on Base Sepolia: `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (chain 84532)
 
-## 3. Paying contributors
+## 3. Paying contributors (paused for live)
 
 Contributors set a payout address on their Me page. It is a record signed by
 their own key, so only they can change it. Open `http://127.0.0.1:4747/#/treasury`
@@ -89,13 +94,13 @@ append-only journal you can audit or replay.
 So the switches don't depend on how `constellate serve` (or the desktop app,
 which runs it) was started, put them in `serve.env` in the Constellate home
 folder (`~/.constellate/serve.env`, or `$CONSTELLATE_HOME/serve.env`). One
-`KEY=VALUE` per line; `#` starts a comment. For example, everything on:
+`KEY=VALUE` per line; `#` starts a comment. For example, Autonomi storage and
+x402 on, with the paused sections 1–3 left off (no Stripe keys stored, no
+deposit address):
 
 ```sh
 CONSTELLATE_PAYMENTS=live
 CONSTELLATE_MAINNET_APPROVED=yes
-CONSTELLATE_PUBLIC_URL=https://<your hub>
-CONSTELLATE_USDC_DEPOSIT_ADDRESS=0x<your MetaMask account>
 CONSTELLATE_X402_FACILITATOR=cdp
 CONSTELLATE_ARCHIVE=autonomi
 CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO=200000000000000000000   # 200 ANT a day
@@ -104,6 +109,7 @@ ANTD_URL=http://127.0.0.1:8084
 ```
 
 Only the non-secret switches are read: the ones above, plus
+`CONSTELLATE_PUBLIC_URL`, `CONSTELLATE_USDC_DEPOSIT_ADDRESS`,
 `CONSTELLATE_AUTONOMI_PAYMENT_MODE`, `CONSTELLATE_BASE_RPC`,
 `CONSTELLATE_MIN_CONFIRMATIONS`, `CONSTELLATE_MIN_PAYOUT_MICRO`,
 `CONSTELLATE_TOPUP_MAX_USD` and `CONSTELLATE_LIBRARY`. A line that names a
@@ -248,7 +254,7 @@ ledger that holds it, here.
 
 Most of this has only been run against stand-in servers built from the
 official documentation. Before relying on it, run each step with the smallest
-real amounts: a $1 card top-up, a $1 USDC deposit, one paid upload.
+real amounts: one paid upload, then one small store-for-others payment.
 
 - **Coinbase's facilitator on Base mainnet.** Constellate sends x402 v1
   payments that name the network `base`; Coinbase's documentation lists
@@ -263,8 +269,8 @@ real amounts: a $1 card top-up, a $1 USDC deposit, one paid upload.
   response reports no amounts, and its price excludes the small piece of data
   that makes an upload public. Compare the wallet with the caps' totals.
 - **Merkle payment**, with real money.
-- **Stripe live mode** and `stripe listen --live`.
-- **Base's JSON-RPC** for live USDC deposits and payouts.
+- **Stripe live mode**, `stripe listen --live`, and **Base's JSON-RPC** for
+  live USDC deposits and payouts (sections 1–3, paused for live).
 - **x0x Spaces and Presence.**
 
 Run everything in test mode first, with a few dollars of test funds, before
