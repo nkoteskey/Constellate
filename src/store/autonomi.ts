@@ -392,7 +392,8 @@ export class AutonomiArchive implements Archive {
       await this.records.publish(addr);
     } catch (e) { this.dirty = true; throw e; }
     const now = this.records.latest(this.indexSigners());
-    if (now?.address !== addr) throw new Error(`autonomi: the index ${addr} was written and signed, but it isn't the newest index this computer trusts (that is ${now?.address ?? 'none'}${now ? `, from ${now.created}` : ''}); check this computer's clock and identity`);
+    // Paid and signed but not the index a fresh computer would find: still pending, like any failure after paying.
+    if (now?.address !== addr) { this.dirty = true; throw new Error(`autonomi: the index ${addr} was written and signed, but it isn't the newest index this computer trusts (that is ${now?.address ?? 'none'}${now ? `, from ${now.created}` : ''}); check this computer's clock and identity`); }
     this.noteIndex(now);
     this.written = pointers;
     this.log.push({ at: new Date().toISOString(), what: `index → ${addr}`, atto: '0' });
