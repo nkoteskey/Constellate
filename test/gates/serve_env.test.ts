@@ -24,7 +24,8 @@ describe('serve.env', () => {
       'CONSTELLATE_PAYMENTS=live',
       'export CONSTELLATE_MAINNET_APPROVED="yes"',
       "CONSTELLATE_ARCHIVE='autonomi'",
-      'CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO=1000000000000000  # 0.001 ANT a day',
+      'CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO=200000000000000000000  # 200 ANT a day',
+      'CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI=2000000000000000  # 0.002 ETH of gas a day',
       'ANTD_URL=http://127.0.0.1:8084',
       'CONSTELLATE_X402_FACILITATOR=cdp',
       'CONSTELLATE_USDC_DEPOSIT_ADDRESS=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
@@ -32,11 +33,11 @@ describe('serve.env', () => {
     ].join('\n')), env);
     expect(env).toEqual({
       CONSTELLATE_PAYMENTS: 'live', CONSTELLATE_MAINNET_APPROVED: 'yes', CONSTELLATE_ARCHIVE: 'autonomi',
-      CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '1000000000000000', ANTD_URL: 'http://127.0.0.1:8084', CONSTELLATE_X402_FACILITATOR: 'cdp',
+      CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '200000000000000000000', CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: '2000000000000000', ANTD_URL: 'http://127.0.0.1:8084', CONSTELLATE_X402_FACILITATOR: 'cdp',
       CONSTELLATE_USDC_DEPOSIT_ADDRESS: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
     });
     expect(r.refused).toEqual([]);
-    expect(r.applied).toHaveLength(7);
+    expect(r.applied).toHaveLength(8);
   });
 
   it('a value already in the real environment wins', () => {

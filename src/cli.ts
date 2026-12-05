@@ -312,11 +312,11 @@ Lend your computer instead: node "${cli}" models, then node "${cli}" contribute`
     const bytes = Math.max(1, Number(argv[2] ?? 250_000));
     const data = Buffer.alloc(bytes, 0x5a).toString('base64');
     const r = await fetch(`${url}/v1/data/cost`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data, payment_mode: 'auto' }) }).catch((e) => { throw new Error(`no Autonomi daemon at ${url} (${(e as Error).message}); start antd or set ANTD_URL`); });
-    const j = (await r.json().catch(() => ({}))) as { cost?: string; error?: string };
+    const j = (await r.json().catch(() => ({}))) as { cost?: string; error?: string; estimated_gas_cost_wei?: string; payment_mode?: string };
     if (!r.ok) throw new Error(`autonomi ${r.status}: ${j.error ?? r.statusText}`);
     const atto = BigInt(j.cost ?? '0');
     const perMb = (atto * 1_000_000n) / BigInt(bytes);
-    console.log(JSON.stringify({ bytes, cost_atto_ant: atto.toString(), per_mb_atto_ant: perMb.toString(), per_mb_ant: Number(perMb) / 1e18, note: 'A checkpoint is one bundle of what this computer published since the last one (docs/STORAGE.md).' }, null, 2));
+    console.log(JSON.stringify({ bytes, cost_atto_ant: atto.toString(), per_mb_atto_ant: perMb.toString(), per_mb_ant: Number(perMb) / 1e18, estimated_gas_wei: j.estimated_gas_cost_wei ?? null, payment_mode: j.payment_mode ?? null, note: 'Gas (ETH on Arbitrum One) is paid on top of the ANT and is usually most of the real cost; both have a daily cap (docs/MAINNET.md). A checkpoint is one bundle of what this computer published since the last one (docs/STORAGE.md).' }, null, 2));
     return;
   }
   if (cmd === 'autonomi') {

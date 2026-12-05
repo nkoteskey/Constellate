@@ -10,8 +10,10 @@ import { verifyRecord, type SignedRecord } from '../core/record.js';
  * Safety:
  * - The daemon must be on Autonomi mainnet (`/health`: network "default",
  *   evm_network "arbitrum-one") before anything is paid.
- * - Every upload is priced first and refused past a daily cap, then read back
- *   and compared byte for byte before it counts as stored.
+ * - Every upload is priced first (free) and refused before paying when it
+ *   would pass either daily cap: ANT for storage, and ETH for the Arbitrum gas
+ *   that pays for it, which on mainnet is most of the real cost. Then it is read
+ *   back and compared byte for byte before it counts as stored.
  * - Named pointers (the library manifest, the latest summary per cluster) live
  *   in one index object. The index is immutable like everything else on
  *   Autonomi: each new version is a new upload, written in batches (at most
@@ -28,6 +30,8 @@ export interface AutonomiOptions {
   url?: string;
   /** Most a day's uploads may cost, in atto-ANT (decimal string). */
   dailyCapAtto: string;
+  /** Most a day's uploads may spend on gas, in wei of ETH on Arbitrum One (decimal string). */
+  dailyGasCapWei: string;
   /** Batch index updates: write a new index at most this often. */
   flushEveryMs?: number;
   /** antd's payment_mode: "auto" (default), "merkle" or "single". antd answers 422 to anything but a string. */
@@ -43,6 +47,15 @@ export interface IndexRecords {
 }
 
 export const MAINNET = { network: 'default', evm_network: 'arbitrum-one' } as const;
+export const PAYMENT_MODES: readonly PaymentMode[] = ['auto', 'merkle', 'single'];
+
+/** A daily cap said no before anything was paid. */
+export class BudgetRefused extends Error {}
+
+/** What antd reports it paid, when it reports a whole number; otherwise what was quoted. */
+function paidAmount(reported: unknown, quoted: bigint): bigint {
+  return typeof reported === 'string' && /^\d+$/.test(reported) ? BigInt(reported) : quoted;
+}
 const ADDRESS = /^[0-9a-f]{64}$/;
 
 /** Why this antd /health answer isn't Autonomi mainnet, or null when it is. */
@@ -61,10 +74,11 @@ export class AutonomiArchive implements Archive {
   private timer?: NodeJS.Timeout;
   private day = '';
   private spentToday = 0n;
+  private gasToday = 0n;
   private attoPerByte = 0;
   private network: Promise<void> | null = null;
   private records: IndexRecords | null = null;
-  readonly log: { at: string; what: string; atto: string }[] = [];
+  readonly log: { at: string; what: string; atto: string; gas_wei?: string }[] = [];
 
   constructor(private readonly o: AutonomiOptions) {
     this.url = (o.url ?? 'http://127.0.0.1:8082').replace(/\/$/, '');
@@ -96,23 +110,29 @@ export class AutonomiArchive implements Archive {
     return this.network;
   }
 
-  private budget(cost: bigint) {
+  /** Both of today's caps, checked before anything is paid. A refusal changes neither total. */
+  private budget(cost: bigint, gas: bigint) {
     const today = new Date().toISOString().slice(0, 10);
-    if (today !== this.day) { this.day = today; this.spentToday = 0n; }
-    if (this.spentToday + cost > BigInt(this.o.dailyCapAtto)) throw new Error(`autonomi: today's storage budget (${this.o.dailyCapAtto} atto-ANT) would be exceeded; nothing was paid`);
+    if (today !== this.day) { this.day = today; this.spentToday = 0n; this.gasToday = 0n; }
+    if (this.spentToday + cost > BigInt(this.o.dailyCapAtto)) throw new BudgetRefused(`autonomi: today's storage budget (${this.o.dailyCapAtto} atto-ANT) would be exceeded; nothing was paid`);
+    if (this.gasToday + gas > BigInt(this.o.dailyGasCapWei)) throw new BudgetRefused(`autonomi: today's gas budget (${this.o.dailyGasCapWei} wei) would be exceeded; nothing was paid`);
   }
 
   async put(bytes: Uint8Array): Promise<string> {
     await this.ensureNetwork();
     const data = Buffer.from(bytes).toString('base64');
-    const quote = await this.call<{ cost: string }>('POST', '/v1/data/cost', { data, payment_mode: this.mode });
+    const quote = await this.call<{ cost: string; estimated_gas_cost_wei?: string }>('POST', '/v1/data/cost', { data, payment_mode: this.mode });
     const cost = BigInt(quote.cost || '0');
-    this.budget(cost);
-    const j = await this.call<{ address: string }>('POST', '/v1/data/public', { data, payment_mode: this.mode });
-    // Paid from here on: it counts against today's cap whatever the read-back finds.
-    this.spentToday += cost;
-    this.attoPerByte = Number(cost) / Math.max(1, bytes.length);
-    this.log.push({ at: new Date().toISOString(), what: `put ${bytes.length} B → ${j.address}`, atto: cost.toString() });
+    const gasQuoted = BigInt(quote.estimated_gas_cost_wei || '0');
+    this.budget(cost, gasQuoted);
+    const j = await this.call<{ address: string; payment_mode_used?: string; storage_cost_atto?: string; gas_cost_wei?: string }>('POST', '/v1/data/public', { data, payment_mode: this.mode });
+    // Paid from here on: it counts against today's caps whatever the read-back finds. antd v0.11's /v1/data/public
+    // reports no amounts, so the quote is what's counted; if a later antd reports what was actually paid, that is.
+    const paid = paidAmount(j.storage_cost_atto, cost), gas = paidAmount(j.gas_cost_wei, gasQuoted);
+    this.spentToday += paid;
+    this.gasToday += gas;
+    this.attoPerByte = Number(paid) / Math.max(1, bytes.length);
+    this.log.push({ at: new Date().toISOString(), what: `put ${bytes.length} B → ${j.address}${j.payment_mode_used ? ` (${j.payment_mode_used})` : ''}`, atto: paid.toString(), gas_wei: gas.toString() });
     if (typeof j.address !== 'string' || !ADDRESS.test(j.address)) throw new Error(`autonomi: antd returned an address that isn't 64 hex characters (${String(j.address)}); not recorded as stored`);
     const back = await this.get(j.address);
     if (!back || !Buffer.from(back).equals(Buffer.from(bytes))) throw new Error(`autonomi: reading ${j.address} back didn't return what was uploaded; not recorded as stored`);
@@ -154,7 +174,14 @@ export class AutonomiArchive implements Archive {
     if (!this.dirty || !this.index) return null;
     if (!this.records) throw new Error('autonomi: the index record isn\'t wired to a hub yet');
     this.dirty = false;
-    const addr = await this.put(new TextEncoder().encode(JSON.stringify({ v: 1, app: 'constellate', pointers: this.index })));
+    let addr: string;
+    try { addr = await this.put(new TextEncoder().encode(JSON.stringify({ v: 1, app: 'constellate', pointers: this.index }))); }
+    catch (e) {
+      // Refused before paying (a cap, or not mainnet): keep the change for the next flush. A failure after paying is
+      // not retried automatically.
+      if (e instanceof BudgetRefused || /nothing was paid/.test((e as Error).message)) this.dirty = true;
+      throw e;
+    }
     await this.records.publish(addr);
     this.log.push({ at: new Date().toISOString(), what: `index → ${addr}`, atto: '0' });
     return addr;
@@ -169,7 +196,7 @@ export class AutonomiArchive implements Archive {
       this.call<{ balance: string; gas_balance: string }>('GET', '/v1/wallet/balance').catch(() => null),
     ]);
     const problem = networkProblem(health);
-    return { health, mainnet: !problem, network_problem: problem, wallet: wallet?.address ?? null, ant_atto: balance?.balance ?? null, eth_wei: balance?.gas_balance ?? null, index: this.records?.latest() ?? null, spent_today_atto: this.spentToday.toString(), daily_cap_atto: this.o.dailyCapAtto };
+    return { health, mainnet: !problem, network_problem: problem, wallet: wallet?.address ?? null, ant_atto: balance?.balance ?? null, eth_wei: balance?.gas_balance ?? null, index: this.records?.latest() ?? null, spent_today_atto: this.spentToday.toString(), daily_cap_atto: this.o.dailyCapAtto, gas_spent_today_wei: this.gasToday.toString(), daily_gas_cap_wei: this.o.dailyGasCapWei, payment_mode: this.mode };
   }
 
   approve() { return this.call<{ approved: boolean }>('POST', '/v1/wallet/approve', {}); }
@@ -195,5 +222,8 @@ export function autonomiFromEnv(env: NodeJS.ProcessEnv): AutonomiArchive | null 
   if (env.CONSTELLATE_ARCHIVE !== 'autonomi') return null;
   if (env.CONSTELLATE_MAINNET_APPROVED !== 'yes') throw new Error('Autonomi mainnet storage costs real money: set CONSTELLATE_MAINNET_APPROVED=yes as well');
   if (!/^\d+$/.test(env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO ?? '')) throw new Error('set CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: the most a day of storage may cost, in atto-ANT');
-  return new AutonomiArchive({ url: env.ANTD_URL, dailyCapAtto: env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO! });
+  if (!/^\d+$/.test(env.CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI ?? '')) throw new Error('set CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: the most a day of storage may spend on Arbitrum gas, in wei (gas is most of the real cost)');
+  const mode = env.CONSTELLATE_AUTONOMI_PAYMENT_MODE?.trim() || 'auto';
+  if (!(PAYMENT_MODES as readonly string[]).includes(mode)) throw new Error(`CONSTELLATE_AUTONOMI_PAYMENT_MODE must be one of ${PAYMENT_MODES.join(', ')}`);
+  return new AutonomiArchive({ url: env.ANTD_URL, dailyCapAtto: env.CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO!, dailyGasCapWei: env.CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI!, paymentMode: mode as PaymentMode });
 }
