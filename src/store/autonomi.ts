@@ -1,4 +1,5 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Archive } from './archive.js';
@@ -107,16 +108,30 @@ export function networkProblem(health: Record<string, unknown> | null | undefine
  * Remove a ledger lock left by a process that died. One waiter at a time holds `<lock>.takeover` (created exclusively)
  * and checks again, holding it, that the lock is still stale before removing it; so two waiters that both saw it stale
  * can't both take over, and one can't remove the lock the other has just taken. False when another waiter is taking
- * over. A takeover file left by a crash mid-takeover is not removed automatically: payments wait, then refuse, naming it.
+ * over. A takeover file older than 60 seconds was left by a crash mid-takeover (a takeover lasts microseconds) and is
+ * removed (`clearStaleTakeover`), then the next try takes over.
  */
 function clearStaleLock(lock: string): boolean {
   let fd: number;
-  try { fd = openSync(`${lock}.takeover`, 'wx'); } catch { return false; }
+  try { fd = openSync(`${lock}.takeover`, 'wx'); } catch { clearStaleTakeover(`${lock}.takeover`); return false; }
   try {
     const st = statSync(lock, { throwIfNoEntry: false });
     if (st && Date.now() - st.mtimeMs > 30_000) unlinkSync(lock);
     return true;
   } finally { closeSync(fd); try { unlinkSync(`${lock}.takeover`); } catch { /* already gone */ } }
+}
+
+/**
+ * Remove a takeover file older than 60 seconds, and only that file: it is moved aside first (atomic), and if what was
+ * moved is not the file seen stale (another waiter replaced it meanwhile), it is put back without overwriting anything.
+ */
+function clearStaleTakeover(t: string) {
+  const st = statSync(t, { throwIfNoEntry: false });
+  if (!st || Date.now() - st.mtimeMs <= 60_000) return;
+  const aside = `${t}.${process.pid}.${randomBytes(4).toString('hex')}`;
+  try { renameSync(t, aside); } catch { return; }
+  try { if (statSync(aside).ino !== st.ino) linkSync(aside, t); } catch { /* a newer takeover is there */ }
+  try { unlinkSync(aside); } catch { /* already gone */ }
 }
 
 export class AutonomiArchive implements Archive {
@@ -384,6 +399,7 @@ export class AutonomiArchive implements Archive {
   async flush() {
     if (!this.dirty || !this.index) return null;
     if (!this.records) throw new Error('autonomi: the index record isn\'t wired to a hub yet');
+    this.checkClock();
     const pointers = { ...this.index };
     this.dirty = false;
     let addr: string;
@@ -398,6 +414,16 @@ export class AutonomiArchive implements Archive {
     this.written = pointers;
     this.log.push({ at: new Date().toISOString(), what: `index → ${addr}`, atto: '0' });
     return addr;
+  }
+
+  /**
+   * Refuse, before anything is paid, when this computer's clock isn't later than the newest index it trusts: a new
+   * index would be signed as older, so a fresh computer would never find it, and every retry would pay for it again.
+   */
+  checkClock() {
+    const newest = this.records?.latest(this.indexSigners());
+    const at = new Date().toISOString();
+    if (newest && at <= newest.created) throw new BudgetRefused(`autonomi: this computer's clock (${at}) isn't later than the newest index it trusts (from ${newest.created}), so a new index wouldn't be the one a fresh computer finds; nothing was paid; check this computer's clock`);
   }
 
   /** Whether the newest trusted index this process has read or written names `address` under `name`. */

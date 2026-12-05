@@ -120,7 +120,7 @@ export class StorageMarket {
       const auth: Partial<Authorization> = payment?.payload?.authorization ?? {};
       const note = (status: 'settle_unknown' | 'paid_not_stored', transaction: string, reason: string) => {
         const line = { at: new Date().toISOString(), status, buyer: sender, payer: auth.from, amount_micro_usdc: auth.value, nonce: auth.nonce, transaction, bytes: ask.bytes, sha256: ask.sha256, reason };
-        try { mkdirSync(dirname(unstoredFile()), { recursive: true }); appendFileSync(unstoredFile(), JSON.stringify(line) + '\n'); }
+        try { mkdirSync(dirname(unstoredFile()), { recursive: true }); appendFileSync(unstoredFile(), JSON.stringify(line) + '\n', { mode: 0o600 }); }
         catch (e) { console.error(`market: couldn't record an unstored sale (${(e as Error).message}): ${JSON.stringify(line)}`); }
       };
       // A facilitator that answers "not settled" settled nothing. One that never answered (a timeout, a dropped

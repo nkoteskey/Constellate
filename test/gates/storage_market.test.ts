@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -165,6 +165,7 @@ describe('storing for others: the buyer pays before the seller pays for the uplo
     // Written down on the storing computer, so its owner can settle up with the buyer.
     const [sale] = unstored();
     expect(sale).toMatchObject({ status: 'paid_not_stored', transaction: '0x' + 'cd'.repeat(32), payer: m.payer, reason: 'antd went away' });
+    expect(statSync(unstoredFile()).mode & 0o777).toBe(0o600); // only this user account can read it
     expect(sale.bytes).toBeGreaterThan(0);
     expect(Date.parse(sale.at)).not.toBeNaN();
   });

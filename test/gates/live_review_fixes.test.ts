@@ -1,11 +1,11 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createServer, request, type Server } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { AutonomiArchive, BudgetRefused } from '../../src/store/autonomi.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { Hub } from '../../src/hub/hub.js';
@@ -146,6 +146,45 @@ describe('the library index is written before records count as archived', () => 
     } finally { delete process.env.CONSTELLATE_HOME; }
   });
 
+  it('a clock behind the newest index: runs, index writes and closing refuse before paying; once it passes, one run finishes', async () => {
+    const home = tmp('keeper-clock-');
+    process.env.CONSTELLATE_HOME = home;
+    try {
+      const a = await antd();
+      const signer = LocalSigner.generate(), store = new RecordStore(), archive = archiveAt(a.url);
+      const keeper = new Hub({ signer, store, archive, preview: false });
+      const author = new Hub({ signer: LocalSigner.generate(), preview: false }), friend = new Hub({ signer: LocalSigner.generate(), preview: false });
+      const add = async (i: number) => {
+        const { record } = await author.node.submit(failure(i), { publish: true });
+        keeper.node.ingest(record); friend.node.ingest(record);
+        keeper.node.ingest((await friend.confirm(record.id, { note: 'same here' }, { publish: true })).record);
+      };
+      await add(1);
+      expect(await keeper.keeper.run()).toMatchObject({ uploaded: true });
+      expect(a.paid).toHaveLength(3);
+      await add(2);
+      // The clock goes back an hour: a new index would be signed as older than the one a fresh computer finds.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() - 3_600_000);
+      const clock = /clock .* isn't later than the newest index it trusts.*nothing was paid.*check this computer's clock/;
+      await expect(keeper.keeper.run()).rejects.toThrow(clock);
+      await expect(keeper.keeper.run()).rejects.toThrow(clock);
+      await archive.setPointer('constellate/other', '0'.repeat(64));
+      await expect(archive.flush()).rejects.toThrow(clock); // the 10-minute timer and closing the hub flush the same way
+      await expect(archive.flush()).rejects.toThrow(clock);
+      expect(a.paid).toHaveLength(3);
+      expect(indexRecords(store)).toHaveLength(1);
+      // The clock is right again: one run pays for bundle, manifest and index (with the pending pointer) and finishes.
+      vi.useRealTimers();
+      expect(await keeper.keeper.run()).toMatchObject({ uploaded: true, records: 2 });
+      expect(a.paid).toHaveLength(6);
+      expect(indexRecords(store)).toHaveLength(2);
+      expect(JSON.parse(readFileSync(join(home, 'library.json'), 'utf8')).pending).toBeUndefined();
+      expect(await archive.flush()).toBeNull(); // nothing left pending
+      expect(await keeper.keeper.run()).toMatchObject({ uploaded: false });
+    } finally { vi.useRealTimers(); delete process.env.CONSTELLATE_HOME; }
+  });
+
   it('closing the hub writes a pending index change', async () => {
     const a = await antd();
     const store = new RecordStore(), archive = archiveAt(a.url);
@@ -238,6 +277,18 @@ describe('the daily caps never fail open', () => {
     expect(a.paid).toEqual(['data']);
     expect(existsSync(`${ledgerFile}.lock`)).toBe(false);
     expect(existsSync(`${ledgerFile}.lock.takeover`)).toBe(false);
+  }, 20_000);
+
+  it('a takeover file left by a crash (older than 60 seconds) is removed, and the stale lock is then taken over', async () => {
+    const a = await antd();
+    const ledgerFile = join(tmp('ledger-crash-'), 'autonomi-spend.json');
+    const old = new Date(Date.now() - 61_000);
+    writeFileSync(`${ledgerFile}.lock`, ''); utimesSync(`${ledgerFile}.lock`, old, old);
+    writeFileSync(`${ledgerFile}.lock.takeover`, ''); utimesSync(`${ledgerFile}.lock.takeover`, old, old);
+    await archiveAt(a.url, { ledgerFile }).put(new Uint8Array(10));
+    expect(a.paid).toEqual(['data']);
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toMatchObject({ atto: '100' });
+    expect(readdirSync(dirname(ledgerFile)).sort()).toEqual(['autonomi-spend.json']); // no lock, takeover or moved-aside file left
   }, 20_000);
 });
 

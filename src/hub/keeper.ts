@@ -85,10 +85,13 @@ export class Keeper {
   /** Upload what's new as one bundle and point the library at it. Paid when the archive is Autonomi. */
   async run() {
     // A bundle already paid for is finished first, never bundled and paid for again.
+    // A clock behind the newest index would pay for a bundle whose index can't be written: refuse before paying.
+    const clock = () => { if (this.hub.archive instanceof AutonomiArchive) this.hub.archive.checkClock(); };
     const pending = this.state().pending;
-    if (pending) return this.finish(pending);
+    if (pending) { clock(); return this.finish(pending); }
     const p = this.plan();
     if (!p.records.length) return { uploaded: false as const, records: 0 };
+    clock();
     const batches = this.hub.storage.batches().filter((b) => b.ids.some((id) => p.records.some((r) => r.id === id)));
     const bytes = makeBundle(p.records, batches);
     // Read first, and strictly: a library that can't be read is never replaced by one that forgets its bundles.

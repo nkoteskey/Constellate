@@ -200,14 +200,16 @@ What happens on every upload:
   or `constellate library run` beside `serve`, counts against the same day; a
   lock file beside it (`autonomi-spend.json.lock`) keeps two processes from
   both passing a cap. A lock left by a crashed process is taken over after 30
-  seconds, by one waiter at a time (`autonomi-spend.json.lock.takeover`); if a
-  crash ever leaves that takeover file behind, uploads refuse, naming it, until
-  you delete it. They start again at midnight UTC.
+  seconds, by one waiter at a time (`autonomi-spend.json.lock.takeover`); a
+  takeover file a crash left behind is removed after 60 seconds. They start
+  again at midnight UTC.
 - After paying, it is read back and compared byte for byte before it counts as
   stored. A paid upload is never retried automatically, except the index: one
   that fails, even after paying, stays pending and is written (and paid for)
   again at the next library run or when the hub closes, because nothing it
-  names can be found until it is.
+  names can be found until it is. If this computer's clock is behind the
+  newest index it trusts, a new index would never be found, so library runs
+  and index writes refuse before paying anything until the clock is right.
 - Published records are **not** uploaded one by one: they travel by gossip, and
   go up in bundles (the daily library, self-store). Named pointers live in one
   index, written at most every 10 minutes and only when something changed. The
@@ -295,7 +297,8 @@ A sale that may have been paid but wasn't stored is written to
 transaction, size and why): an upload that failed after the payment settled
 (`paid_not_stored`, there is no automatic refund), or a settle whose answer
 never came (`settle_unknown`: check on Base whether that authorization was
-used). Check it and settle up with those buyers yourself.
+used). Only your user account can read it. Check it and settle up with those
+buyers yourself.
 
 ## 7. Play, test and live money
 
