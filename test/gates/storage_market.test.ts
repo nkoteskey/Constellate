@@ -15,7 +15,7 @@ import { WebServer } from '../../src/web/server.js';
 import { registerAppRoutes } from '../../src/web/app.js';
 
 /**
- * Store for others (src/economy/storage-market.ts), x402 on Base (src/economy/x402-base.ts), card purchases
+ * Store for others (src/economy/storage-market.ts), x402 on Base (src/economy/x402-base.ts), Coinbase Onramp purchases
  * (src/economy/onramp.ts) and the passkey wallet (js/evm-wallet.js): a computer with ANT stores other people's
  * contributions for USDC, the buyer signs one exact authorization in their own wallet, and nobody holds anyone's
  * money in between.
@@ -102,7 +102,7 @@ describe('storing for others', () => {
   });
 });
 
-describe('buying USDC by card (Coinbase Onramp)', () => {
+describe('buying USDC with a Coinbase account (Coinbase Onramp)', () => {
   it('signs the CDP request with the stored Ed25519 key and returns only a Coinbase page', async () => {
     const seed = ed25519.utils.randomSecretKey(), pub = ed25519.getPublicKey(seed);
     const stored = JSON.stringify({ id: 'key-123', privateKey: Buffer.concat([Buffer.from(seed), Buffer.from(pub)]).toString('base64') });
@@ -119,11 +119,14 @@ describe('buying USDC by card (Coinbase Onramp)', () => {
     const ok = (async (_u: string, init: { body: string; headers: Record<string, string> }) => { sent = { body: JSON.parse(init.body), auth: init.headers.authorization }; return new Response(JSON.stringify({ session: { onrampUrl: 'https://pay.coinbase.com/buy?sessionToken=abc' } }), { status: 200 }); }) as unknown as typeof fetch;
     const addr = '0x' + '11'.repeat(20);
     expect(await onrampUrl(stored, addr, 5, ok)).toBe('https://pay.coinbase.com/buy?sessionToken=abc');
+    // Exactly these fields: no redirectUrl, so the Coinbase page works when the app runs on 127.0.0.1.
     expect(sent.body).toEqual({ destinationAddress: addr, destinationNetwork: 'base', purchaseCurrency: 'USDC', paymentAmount: '5.00', paymentCurrency: 'USD' });
     expect(sent.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     const evil = (async () => new Response(JSON.stringify({ session: { onrampUrl: 'https://pay.example.com/steal' } }), { status: 200 })) as unknown as typeof fetch;
     await expect(onrampUrl(stored, addr, 5, evil)).rejects.toThrow(/didn’t return a purchase page/);
     await expect(onrampUrl(undefined, addr, 5, ok)).rejects.toThrow(/Coinbase Developer Platform key/);
+    await expect(onrampUrl(undefined, addr, 5, ok)).rejects.toThrow(/Coinbase account/);
+    await expect(onrampUrl(undefined, addr, 5, ok)).rejects.not.toThrow(/card/);
   });
 });
 

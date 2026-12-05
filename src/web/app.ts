@@ -526,7 +526,7 @@ export function registerAppRoutes(web: WebServer, opts: { guideModel?: ModelRunn
     const b = (await body().catch(() => ({}))) as { from?: string; usd?: number };
     try { return await hub.topup.quote(String(b.from ?? ''), Number(b.usd)); } catch (e) { return new HttpReply(400, { error: (e as Error).message }); }
   });
-  // Buy USDC on Base by card through Coinbase Onramp, to the person's own wallet (src/economy/onramp.ts).
+  // Buy USDC on Base with a Coinbase account through Coinbase Onramp, to the person's own wallet (src/economy/onramp.ts).
   web.route('POST', /^\/api\/onramp$/, async (req, _m, _u, body) => {
     if (!here(req)) return new HttpReply(403, { error: 'only on this computer' });
     const b = (await body().catch(() => ({}))) as { address?: string; usd?: number };

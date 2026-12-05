@@ -132,12 +132,23 @@ needed. Its SDK (`@base-org/account` 2.6.0, Apache-2.0) loads only when chosen,
 from jsDelivr, pinned to the published file's hash, so the browser refuses any
 other file (`src/web/public/js/evm-wallet.js`).
 
-**No USDC yet?** "Buy some by card" opens Coinbase Onramp, which sells USDC on
-Base by card straight to the person's wallet (`src/economy/onramp.ts`). Coinbase
-handles the card and any checks; this app never sees them. It needs a Coinbase
-Developer Platform secret API key (Ed25519) on the computer running the app
-(`constellate keys set cdp`, the JSON file Coinbase gives). Without one, the
-sheet says to get USDC on Base anywhere and send it to the wallet.
+**No USDC yet?** "Buy it with your Coinbase account" opens Coinbase Onramp in a
+new tab, which sells USDC on Base straight to the person's wallet
+(`src/economy/onramp.ts`). The buyer needs a Coinbase account: they sign in, or
+sign up, on Coinbase's page, and pay from that account (a debit card or bank
+account linked to it). Coinbase ended guest checkout without an account on
+2026-06-30. Coinbase's listed fees (read 2026-12-04) are 2.5% by debit card and
+1% by bank (ACH), plus a spread in the price. Coinbase handles sign-in, payment
+and any checks; this app never sees them.
+
+It needs a Coinbase Developer Platform secret API key (Ed25519) on the computer
+running the app (`constellate keys set cdp`, the JSON file Coinbase gives).
+Without one, the sheet says to get USDC on Base anywhere and send it to the
+wallet. A new CDP project's Onramp starts in **trial mode**, with low purchase
+limits, until its owner applies for full access in the CDP portal under
+Payments → Onramp & Offramp. The app sends Coinbase no `redirectUrl`, so the
+page works when the app runs on 127.0.0.1; keep it that way (a redirect has to
+be on a domain allowlisted in the CDP project).
 
 #### Store for others (x402)
 A computer that already holds ANT can store other people's contributions for

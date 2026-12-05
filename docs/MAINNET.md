@@ -145,6 +145,13 @@ gossip and is checked against this computer's own keys when it's read.
    prices an upload for free. Then `constellate autonomi approve` lets antd
    spend the tokens; it refuses unless antd is on Autonomi mainnet.
 
+People can also top up this wallet themselves from the page ("Top up storage",
+docs/STORAGE.md): USDC on Base becomes ANT and a little ETH. If they hold no
+USDC, "Buy it with your Coinbase account" opens Coinbase Onramp. That needs
+`constellate keys set cdp` here and a Coinbase account for the buyer (guest
+checkout ended 2026-06-30). A new CDP project's Onramp runs in trial mode, with
+low limits, until you apply under Payments → Onramp & Offramp in the CDP portal.
+
 What happens on every upload:
 
 - antd's `/health` must say `network: default` and `evm_network: arbitrum-one`,

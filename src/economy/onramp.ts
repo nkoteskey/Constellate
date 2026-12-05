@@ -3,11 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { isAddress } from './evm.js';
 
 /**
- * Buy USDC on Base by card, delivered to the person's own wallet (docs/STORAGE.md, "Top up storage"), through
- * Coinbase Onramp. Coinbase handles the card, any identity checks, and delivery; this app never sees card details
- * or holds the money. Creating a session needs a Coinbase Developer Platform secret API key (Ed25519), which
- * whoever runs this computer stores with `constellate keys set cdp` (the JSON file Coinbase gives, or "id:secret").
- * Without one, the app says how to get USDC on Base another way.
+ * Buy USDC on Base with a Coinbase account, delivered to the person's own wallet (docs/STORAGE.md, "Top up storage"),
+ * through Coinbase Onramp. The buyer signs in to Coinbase (or signs up) on Coinbase's own page and pays with whatever
+ * that account holds or has linked; Coinbase dropped guest checkout without an account on 2026-06-30. Coinbase handles
+ * sign-in, payment, any identity checks and delivery; this app never sees them or holds the money. Creating a session
+ * needs a Coinbase Developer Platform secret API key (Ed25519), which whoever runs this computer stores with
+ * `constellate keys set cdp` (the JSON file Coinbase gives, or "id:secret"). Without one, the app says how to get
+ * USDC on Base another way. The request sends no redirectUrl on purpose: Coinbase only accepts redirects to domains
+ * allowlisted in the CDP project, and without one the page works when the app runs on 127.0.0.1.
  *
  * API (read 2026-11-22, docs.cdp.coinbase.com): POST https://api.cdp.coinbase.com/platform/v2/onramp/sessions with
  * a Bearer JWT (EdDSA; iss "cdp", sub and kid the key id, aud ["cdp_service"], nbf, exp two minutes later, uri
@@ -36,9 +39,9 @@ export function cdpJwt(key: { id: string; seed: Uint8Array }, method: string, ho
   return `${input}.${b64url(ed25519.sign(new TextEncoder().encode(input), key.seed))}`;
 }
 
-/** A single-use Coinbase page where the person buys `usd` of USDC by card, delivered to `address` on Base. */
+/** A single-use Coinbase page where the person, signed in to their Coinbase account, buys `usd` of USDC delivered to `address` on Base. */
 export async function onrampUrl(stored: string | undefined, address: string, usd: number, f: typeof fetch = fetch): Promise<string> {
-  if (!stored) throw new Error('card purchases need a Coinbase Developer Platform key on this computer (constellate keys set cdp); or buy USDC on Base anywhere and send it to your wallet');
+  if (!stored) throw new Error('buying through Coinbase needs a Coinbase Developer Platform key on this computer (constellate keys set cdp), and the buyer needs a Coinbase account; or buy USDC on Base anywhere and send it to your wallet');
   if (!isAddress(address)) throw new Error('connect a wallet first');
   if (!(usd >= 2) || usd > 500) throw new Error('buy between $2 and $500');
   const key = parseCdpKey(stored);
