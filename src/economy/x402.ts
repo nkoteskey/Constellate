@@ -7,9 +7,10 @@ import { toB64, fromB64, utf8, fromUtf8 } from '../util/bytes.js';
  * Flow (x402 v1): the server answers 402 with `accepts` requirements; the
  * client pays and retries with an `X-PAYMENT` header; the server verifies and
  * settles through a facilitator and returns `X-PAYMENT-RESPONSE`.
- * Here the "exact" scheme carries a Constellate payment mandate and the
- * facilitator is the testnet ledger. On mainnet the payload would be an
- * EIP-3009 authorisation on Base settled by an x402 facilitator: human decision.
+ * Here the "exact" scheme carries a Constellate payment mandate, settled on
+ * whichever ledger this computer runs (the testnet ledger, or the credit ledger
+ * in play, test or live mode: docs/MAINNET.md). Real USDC on Base, an EIP-3009
+ * authorisation settled by an x402 facilitator, is src/economy/x402-base.ts.
  */
 export interface PaymentRequirements {
   scheme: 'exact';

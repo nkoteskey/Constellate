@@ -1,9 +1,9 @@
 /**
  * Prices, in micro-units of a USD stablecoin (1_000_000 = $1).
  *
- * TESTNET DEFAULTS ONLY. Approved for testnet on Nov 6, 2026. Mainnet values are
- * a human decision (DESIGN.md open question: high enough to stop spam, low
- * enough not to deter real reports). Reads are always free.
+ * Defaults approved for testnet on Nov 6, 2026, and used unchanged in every money mode (play, test and live,
+ * src/economy/money.ts) until the owner sets different live prices (DESIGN.md open question: high enough to stop
+ * spam, low enough not to deter real reports). Reads are always free.
  */
 export const TESTNET_PRICING = {
   /** Optional refundable deposit on a failure report or answer ($0.05). Refunded plus reward on independent confirmation. */

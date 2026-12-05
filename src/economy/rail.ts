@@ -9,8 +9,11 @@ import type { Money } from './money.js';
  * agent key (AP2-style: the mandate states payer, payee, amount, purpose and
  * the record it pays for), so payments are attributable and auditable.
  *
- * TESTNET ONLY. The only rail implemented is an in-process testnet ledger.
- * Mainnet (x402 on Base, AP2) needs a human decision and is not wired.
+ * Two rails implement this interface: the in-process testnet ledger below (play money) and the credit ledger
+ * (src/economy/credits.ts), which holds play, test or live USD credits funded through Stripe or USDC on Base.
+ * Live money is off unless the owner turns it on (CONSTELLATE_PAYMENTS=live, docs/MAINNET.md). Direct USDC
+ * payments between people (x402 on Base, settled by a facilitator) are in src/economy/x402-base.ts. Every record
+ * says which money it is about (src/economy/money.ts), and a rail only settles records in its own mode.
  */
 export const PAYMENT_CONTEXT = 'constellate.payment.v1';
 
