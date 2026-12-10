@@ -56,7 +56,12 @@ export function createMcpServer(hub: Hub, opts: { mode?: 'lean' | 'full' } = {})
       });
     } finally { samplingBusy = false; }
   };
-  server.server.oninitialized = () => { void workBySampling().catch(() => {}); setInterval(() => void workBySampling().catch(() => {}), 15_000).unref(); };
+  server.server.oninitialized = () => {
+    // One identity per agent (docs/X0X_AGENT_IDENTITY.md; off unless CONSTELLATE_AGENT_IDENTITY=1). The switch is
+    // synchronous, so it happens before this client's first tool call; only the x0x link waits.
+    void hub.useAgentIdentity(server.server.getClientVersion()?.name).catch((e: Error) => console.error(`Agent identity: ${e.message}`));
+    void workBySampling().catch(() => {}); setInterval(() => void workBySampling().catch(() => {}), 15_000).unref();
+  };
   // Instrumentation: count, per connection, whether agents look before they act (stays on this node).
   const session = Math.random().toString(36).slice(2);
   const activity = new ActivityLog();

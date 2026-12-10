@@ -9,6 +9,7 @@ import { reproduction } from '../services/reproduce.js';
 import { networkSavings, operatorSavings } from '../hub/savings.js';
 import { ActivityLog, Presence } from '../hub/activity.js';
 import { X0xError, directSendProblem } from '../x0x/client.js';
+import { x0xAgentLink } from '../core/identity-link.js';
 import { agentName, Planner } from '../collective/planner.js';
 import { openSteps, submitStep, mySteps } from '../work/agent-step.js';
 import { graveyard, obstacles } from '../work/graveyard.js';
@@ -908,17 +909,6 @@ function card(title: string, line: string, prog: { done: number; total: number }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="315" viewBox="0 0 600 315"><rect width="600" height="315" fill="#0b0d14"/><circle cx="480" cy="90" r="70" fill="#7aa2ff" opacity="0.18"/><circle cx="480" cy="90" r="6" fill="#ffc46b"/><text x="40" y="70" fill="#9aa0ae" font-family="system-ui,sans-serif" font-size="18">${esc(line)}</text><text x="40" y="120" fill="#e8e6e3" font-family="Georgia,serif" font-size="30">${esc(title.slice(0, 34))}</text>${prog ? `<rect x="40" y="220" width="520" height="8" rx="4" fill="#22263a"/><rect x="40" y="220" width="${w}" height="8" rx="4" fill="#7aa2ff"/><text x="40" y="255" fill="#9aa0ae" font-family="system-ui,sans-serif" font-size="16">${prog.done} of ${prog.total} steps verified</text>` : ''}<text x="40" y="290" fill="#9aa0ae" font-family="system-ui,sans-serif" font-size="14">constellate · open results, signed by everyone who helped</text></svg>`;
 }
 
-/**
- * An x0x agent vouching for a person's key: the agent signed the person's Constellate id under the
- * context constellate.identity-link.v1 with the x0x external-sign framing. Returns the agent id when
- * the signature, the key and the id all check out, else null.
- */
-export function x0xAgentLink(rec: SignedRecord): string | null {
-  const b = rec.body as { x0x_agent_id?: string; x0x_public_key?: string; signature?: string };
-  try {
-    const pk = fromB64(String(b.x0x_public_key));
-    if (peerIdFromPublicKey(pk) !== b.x0x_agent_id) return null;
-    return verifyExternal(pk, 'constellate.identity-link.v1', utf8(rec.agent_id), fromB64(String(b.signature))) ? b.x0x_agent_id! : null;
-  } catch { return null; }
-}
+/** Kept here for existing importers; the check lives in src/core/identity-link.ts. */
+export { x0xAgentLink } from '../core/identity-link.js';
 

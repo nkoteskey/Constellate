@@ -36,16 +36,18 @@ export class People {
   async dm(agentId: string, text: string, opts: { from?: string } = {}) {
     const msg = { from: opts.from ?? this.hub.node.agentId, to: agentId, text: text.slice(0, 2000), at: new Date().toISOString() };
     if (this.hub.x0x) {
+      // An agent with its own key (docs/X0X_AGENT_IDENTITY.md) is reached through the x0x identity its link names.
+      const via = this.hub.reachFor(agentId) ?? agentId;
       // Sent from this computer's x0x identity; kept in the sender's own thread so they see it went.
       try {
-        const { receipt } = await this.hub.x0x.sendDirect(agentId, toB64(utf8(JSON.stringify({ app: 'constellate', type: 'dm', text: msg.text }))));
+        const { receipt } = await this.hub.x0x.sendDirect(via, toB64(utf8(JSON.stringify({ app: 'constellate', type: 'dm', text: msg.text }))));
         this.mailbox.push({ ...msg, via: 'x0x', out: true });
         return { ok: true, via: 'x0x' as const, receipt };
       } catch (e) {
         // They're offline or out of reach: seal it into their mailbox, to collect when they're next online.
         if (!(e instanceof X0xError && UNREACHABLE.has(e.code))) throw e;
         // No mailbox to leave it in (they never ran a Constellate with one, or don't exist): the original reason stands.
-        const letter = await this.hub.mailbox.leave(agentId, msg.text).catch(() => null);
+        const letter = await this.hub.mailbox.leave(via, msg.text).catch(() => null);
         if (!letter) throw e;
         this.mailbox.push({ ...msg, via: 'mailbox', out: true, waiting: true });
         return { ok: true, via: 'mailbox' as const, expires: letter.expires };

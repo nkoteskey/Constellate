@@ -3,7 +3,7 @@ import { Draft, signRecord, SignedRecord, verifyRecord } from '../core/record.js
 import { Signer } from '../core/identity.js';
 import { OperatorClaim } from '../core/operator.js';
 import { canonicalBytes } from '../core/canonical.js';
-import { PrivacyBlockedError, scrub, ScrubOptions, personalDataCheck } from '../privacy/scrub.js';
+import { PrivacyBlockedError, scrub, ScrubOptions, personalDataCheck, readableBody } from '../privacy/scrub.js';
 import { RecordStore, StoredRecord } from '../store/records.js';
 import { RecordBus } from '../transport/bus.js';
 import { Archive } from '../store/archive.js';
@@ -60,11 +60,13 @@ export class HubNode {
   get agentId() { return this.signer.agentId; }
 
   /** Switch this node onto the network while it runs: a new signer (the x0x identity) and the gossip bus. */
-  attach(signer: Signer, bus: RecordBus) {
-    (this as { signer: Signer }).signer = signer;
+  attach(signer: Signer | null, bus: RecordBus) {
+    if (signer) (this as { signer: Signer }).signer = signer;
     (this as { bus?: RecordBus }).bus = bus;
     bus.onRecord((rec, sender) => this.ingest(rec, sender));
   }
+  /** Sign from now on with another key (one agent's own identity, docs/X0X_AGENT_IDENTITY.md). */
+  useSigner(signer: Signer) { if (this.readOnly) throw new ClosedIdentityError(); (this as { signer: Signer }).signer = signer; }
   get operatorId() { return this.operator?.user_id ?? this.signer.agentId; }
 
   ingest(rec: unknown, sender = 'local'): StoredRecord | null {
@@ -83,7 +85,8 @@ export class HubNode {
   async sign<B>(draft: Draft<B>): Promise<SignedRecord<B>> {
     if (this.readOnly) throw new ClosedIdentityError();
     if (this.actor && !(draft.context as { agent?: unknown }).agent) draft = { ...draft, context: { ...draft.context, agent: this.actor } };
-    const check = scrub({ context: draft.context, body: draft.body, evidence: draft.evidence ?? [], refs: draft.refs ?? [] }, this.privacy);
+    // Keys and signatures in exactly their binary shapes are set aside, as on ingest (readableBody); the rest is checked.
+    const check = scrub({ context: draft.context, body: readableBody(draft), evidence: draft.evidence ?? [], refs: draft.refs ?? [] }, this.privacy);
     if (!check.ok) throw new PrivacyBlockedError(check.findings);
     return signRecord(draft, this.signer, this.operator);
   }

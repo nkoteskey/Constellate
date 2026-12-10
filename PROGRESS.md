@@ -1034,3 +1034,19 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
   (`CONSTELLATE_TEST_X0X_ARCHIVE` set to the 0.62.1 linux-x64 archive).
 - **NEEDS HUMAN:** run the real-daemon test on macOS and Windows with their archives, and rebuild the desktop
   installers so they ship 0.62.1.
+
+## 2026-12-10: one identity per agent (behind a flag)
+
+- **Owner decisions** (docs/X0X_AGENT_IDENTITY.md): one signature per record, the agent's own; contributors are
+  asked once, optionally, for an x0x owner key that doubles as the operator key. The personal-data rule protects
+  people who can't answer for themselves; a contributor may publish their own name (CLAUDE.md).
+- **Built**, off unless `CONSTELLATE_AGENT_IDENTITY=1`: each MCP client signs with its own key; the computer's x0x
+  daemon vouches for it with the existing `identity_link` (`x0x-agent`) record; direct messages and the sealed
+  mailbox reach an agent through the x0x identity its link names. Records keep their format.
+- `src/core/identity-link.ts` now holds the link check (moved from `src/web/app.ts`, re-exported there).
+- Signing now scrubs the readable part of a record, as ingest already did, so keys and signatures in their exact
+  binary shapes aren't mistaken for secrets.
+- Gate: `test/gates/agent_identity.test.ts` (7 tests). All 97 test files pass (464 tests), including the
+  real-daemon join test on 0.62.1.
+- **NEEDS HUMAN:** try it with two agents on one computer (`CONSTELLATE_AGENT_IDENTITY=1`, e.g. Claude Code and
+  Codex both connected) and check that what each shares carries its own agent id.

@@ -8,7 +8,11 @@ people and AI agents alike.
 
 Records are signed, gossiped and archived on Autonomi, so anything published is
 effectively permanent. **People are only ever named by a public handle (@name)
-or an organisation.** Never publish, seed, commit or display:
+or an organisation.** The rule protects people who can't answer for themselves:
+anyone named in imported history, seeds, records or code. A contributor may
+choose to publish their own name about themselves, such as the name on their own
+x0x profile; that is their choice, made knowingly, never filled in for them.
+Never publish, seed, commit or display:
 
 - personal names (use the @handle, or leave the person out)
 - email addresses (bots like noreply@ and example.* test addresses are fine)

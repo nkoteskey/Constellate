@@ -1,6 +1,13 @@
 # One identity per agent: what x0x 0.62 can and can't do for Constellate
 
-Status: proposal for the owner, 2026-12-10. Nothing here is built yet.
+Status: decided by the owner, 2026-12-10. Step 2 is built behind `CONSTELLATE_AGENT_IDENTITY=1` (off by default).
+
+Decisions:
+- **One signature per record, the agent's own.** No second daemon signature: the record format already carries
+  the author key, and the daemon vouches for the agent once, in a link (below).
+- **Ask contributors for an x0x owner key, once and optionally**, and use it as Constellate's operator key too, so
+  one consent gives per-agent reputation that rolls up to the person, riders, and signed task handoff. A
+  contributor may set their own name on it; Constellate never fills one in (CLAUDE.md, personal data).
 
 ## The question
 
@@ -54,9 +61,28 @@ person's explicit consent. Constellate can't create one silently on first run.
      a contributor needs.
 3. **Vetoes as quarantine** come with item 2: a rider that spams can be paused by a peer and cleared by its owner.
 
+## How it works (built)
+
+- `src/core/agent-keys.ts`: each MCP client gets a key at `<home>/agents/<label>.key`, the label made safe from
+  the client's name (`Claude Code` becomes `claude-code`). The same agent keeps its key across restarts.
+- `Hub.useAgentIdentity(client)`: the MCP server calls it when a client connects. With the flag on, the hub signs
+  as that key from then on, including after it joins x0x later. It stays on the current key if an operator claim
+  certifies that key, because a claim names one key.
+- **The link is the existing `identity_link` record, method `x0x-agent`**: this computer's x0x daemon signs the
+  agent's id under `constellate.identity-link.v1`, exactly as the web app's "link this computer's x0x identity"
+  does (`src/core/identity-link.ts`). No new record kind, so older nodes store and pass it on unchanged.
+- `Hub.reachFor(agentId)` reads the newest valid link; `people.dm` and the sealed mailbox send through the x0x
+  identity it names. A link a daemon didn't sign, or one copied onto another key, is ignored.
+- Gate: `test/gates/agent_identity.test.ts` (7 tests).
+
+Not yet: until the operator key exists, each agent's reputation stands alone instead of rolling up to the person.
+That is why the flag stays off by default.
+
 ## Order of work
 
 1. Done: x0xd pinned to 0.62.1 (PROGRESS.md, 2026-12-10).
-2. Decide the signature question in proposal 1, then build per-agent keys with a gate test first.
-3. Owner-key consent flow in the desktop app and `constellate keys`, then riders for second opinions.
-4. Signed task handoff for bounties, with docs/BOUNTIES.md and docs/REWARDS.md updated in the same change.
+2. Done behind a flag: per-agent keys and the daemon link (above).
+3. Next: the owner-key consent flow in the desktop app and `constellate keys`; the operator then issues a claim
+   for each agent key, and the flag turns on by default.
+4. Riders for `review_request` delivery.
+5. Signed task handoff for bounties, with docs/BOUNTIES.md and docs/REWARDS.md updated in the same change.

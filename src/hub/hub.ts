@@ -13,6 +13,9 @@ import { autonomiFromEnv, latestIndex } from '../store/autonomi.js';
 import { LocalArchive, Archive } from '../store/archive.js';
 import { RecordBus, X0xBus } from '../transport/bus.js';
 import { LocalSigner, Signer } from '../core/identity.js';
+import { agentIdentityOn, agentKeyLabel, loadAgentSigner } from '../core/agent-keys.js';
+import { x0xAgentLink, X0X_LINK_CONTEXT } from '../core/identity-link.js';
+import { toB64, utf8 } from '../util/bytes.js';
 import { X0xClient, DaemonSigner } from '../x0x/client.js';
 import { Ledger } from '../services/ledger.js';
 import { TrustModel } from '../services/trust.js';
@@ -68,6 +71,8 @@ export interface HubOptions {
   memoryKey?: MemoryKey;
   now?: () => number;
   readOnly?: boolean;
+  /** Constellate's folder for this person (default CONSTELLATE_HOME or ~/.constellate): where agent keys live. */
+  home?: string;
 }
 
 /** Everything one agent's local hub offers, composed over one HubNode. */
@@ -89,7 +94,8 @@ export class Hub {
     const offline = this.node.agentId;
     (this as { x0x?: X0xClient }).x0x = x0x;
     (this.live as unknown as { x0x?: X0xClient }).x0x = x0x;
-    this.node.attach(signer, bus);
+    // An agent signing with its own key keeps it; the daemon only carries its records and vouches for it.
+    this.node.attach(this.agentLabel ? null : signer, bus);
     this.addArchiveKeys(offline, this.node.agentId); // the offline key's archive_index records stay this computer's
     this.network = { state: 'online', detail: 'Connected to the x0x network.' };
     for (const cb of this.onlineHooks.splice(0)) { try { cb(this); } catch { /* one hook never stops the rest */ } }
@@ -195,6 +201,7 @@ export class Hub {
   constructor(o: HubOptions) {
     this.archive = o.archive ?? new LocalArchive();
     this.x0x = o.x0x;
+    this.home = o.home ?? process.env.CONSTELLATE_HOME ?? join(homedir(), '.constellate');
     this.node = new HubNode({ signer: o.signer, store: o.store, bus: o.bus, archive: this.archive, operator: o.operator, privacy: o.privacy, preview: o.preview, readOnly: o.readOnly });
     this.trusted = new Set(o.trusted ?? []);
     this.reputation = new Reputation(this.node.store, { preTrusted: () => [this.node.operatorId, ...this.trusted], now: o.now });
@@ -233,6 +240,49 @@ export class Hub {
   addArchiveKeys(...ids: string[]) {
     for (const id of ids) this.archiveKeys.add(id);
     if (this.archive instanceof AutonomiArchive) { try { this.archive.rememberIndexSigners(ids); } catch (e) { console.error(String(e)); } }
+  }
+
+  /** Constellate's folder for this person. */
+  readonly home: string;
+  /** The agent whose own key signs, when CONSTELLATE_AGENT_IDENTITY=1 (docs/X0X_AGENT_IDENTITY.md). */
+  agentLabel?: string;
+
+  /**
+   * One identity per agent: with CONSTELLATE_AGENT_IDENTITY=1, sign as this client's own key from now on, and once on
+   * x0x, publish a link the daemon countersigns so messages for the agent reach this computer. Returns whether it
+   * switched. Off by default; a closed-project hub never switches.
+   */
+  async useAgentIdentity(client: string | undefined, env: Record<string, string | undefined> = process.env): Promise<boolean> {
+    if (!agentIdentityOn(env) || this.node.readOnly) return false;
+    // An operator claim certifies the key it was issued for; signing with another key under it would make every
+    // record fail verification. Until the operator issues one per agent (the consent step), keep the current key.
+    if (this.node.operator) return false;
+    const label = agentKeyLabel(client);
+    if (this.agentLabel !== label) {
+      const signer = loadAgentSigner(this.home, client);
+      this.node.useSigner(signer);
+      this.agentLabel = label;
+      this.addArchiveKeys(signer.agentId);
+    }
+    if (this.x0x) await this.linkAgent();
+    else this.onOnline(() => void this.linkAgent().catch(() => {}));
+    return true;
+  }
+
+  /** Publish (once) an identity link: this computer's x0x identity vouches for the agent key now signing. */
+  private async linkAgent() {
+    const me = this.node.agentId;
+    if (!this.x0x || this.reachFor(me)) return;
+    const s = await this.x0x.sign(X0X_LINK_CONTEXT, utf8(me));
+    await this.node.submit({ kind: 'identity_link', context: { task: 'link this agent to this computer’s x0x identity', domain: ['identity'], environment: 'x0x' },
+      body: { method: 'x0x-agent', x0x_agent_id: s.agentId, x0x_public_key: toB64(s.publicKey), signature: toB64(s.signature) } }, { publish: true });
+  }
+
+  /** The x0x identity that carries messages for this Constellate key, from its newest valid identity link; else null. */
+  reachFor(agentId: string): string | null {
+    const links = this.node.store.all().filter((x) => x.rec.kind === 'identity_link' && x.rec.agent_id === agentId).sort((a, b) => b.rec.created.localeCompare(a.rec.created));
+    for (const l of links) { const via = x0xAgentLink(l.rec); if (via) return via; }
+    return null;
   }
 
   /** Other keys of this computer whose `archive_index` records count as its own (its offline key, once on x0x). */
@@ -348,7 +398,7 @@ export class Hub {
         const bus = await X0xBus.connect(x0x);
         say(`Connected to x0x as ${signer.agentId.slice(0, 8)}.`);
         x0x.timeoutMs = undefined;
-        const hub = new Hub({ signer, store, bus, archive, x0x, privacy, preview, memoryKey });
+        const hub = new Hub({ signer, store, bus, archive, x0x, privacy, preview, memoryKey, home });
         if (existsSync(join(home, 'agent.key'))) hub.addArchiveKeys(LocalSigner.loadOrCreate(join(home, 'agent.key')).agentId);
         // What was shared while Constellate ran without x0x (signed with this computer's offline key) goes out now.
         setTimeout(() => void hub.sendOfflineShares(home).catch(() => {}), 3_000).unref?.();
@@ -361,7 +411,7 @@ export class Hub {
     }
     x0x.timeoutMs = undefined;
     if (reachable) say('x0x didn’t answer in time: starting without the network for now. Restart Constellate to try again.');
-    const hub = new Hub({ signer: LocalSigner.loadOrCreate(join(home, 'agent.key')), store, archive, privacy, preview, memoryKey });
+    const hub = new Hub({ signer: LocalSigner.loadOrCreate(join(home, 'agent.key')), store, archive, privacy, preview, memoryKey, home });
     // No x0x configured or answering: set up this computer's own (docs/NETWORK.md) in the background, so the agent
     // never waits on it; the hub switches onto the network as soon as it's ready. CONSTELLATE_X0X=off opts out.
     if (!configured && !reachable && networkChoice(env) === 'auto' && !new ManagedX0x(home).disabled && env.CONSTELLATE_X0X_AUTOJOIN !== '0') {
