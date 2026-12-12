@@ -8,7 +8,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { CreditLedger } from '../../src/economy/credits.js';
 import { fundingConfig, verifyStripeSignature, applyStripeEvent, stripeCheckout, claimUsdc, confirmPayout, claimMessage, NETWORKS } from '../../src/economy/funding.js';
 import { addressFromPublicKey, personalSign, recoverSigner, TRANSFER_TOPIC } from '../../src/economy/evm.js';
-import { AutonomiArchive, autonomiFromEnv, latestIndexAddress } from '../../src/store/autonomi.js';
+import { AutonomiArchive, autonomiFromEnv, latestIndexAddress, STORAGE_MARGIN } from '../../src/store/autonomi.js';
 import { signMandate } from '../../src/economy/rail.js';
 import { LocalSigner } from '../../src/core/identity.js';
 import { Hub } from '../../src/hub/hub.js';
@@ -171,6 +171,8 @@ describe('USDC on Base from MetaMask', () => {
 const QUOTED_GAS = { single: 150_000_000_000_000n, merkle: 50_000_000_000_000n };
 /** What is reserved and counted for that quote: half again as much (GAS_MARGIN), as antd v0.11 reports no gas paid. */
 const RESERVED = { single: QUOTED_GAS.single * 3n / 2n, merkle: QUOTED_GAS.merkle * 3n / 2n };
+/** The stand-in quotes 10 atto-ANT a byte; twice the quote is reserved and counted (STORAGE_MARGIN), as antd v0.11 reports no ANT paid. */
+const ANT = (bytes: number) => String(bytes * 10 * 2);
 const GAS = '1000000000000000000'; // 1 ETH: a gas cap that never binds unless a test says so
 const antdStandIn = async (o: { health?: Record<string, unknown>; corrupt?: boolean } = {}) => {
   const chunks = new Map<string, string>(); const paid: string[] = []; const seen: unknown[] = [];
@@ -219,11 +221,11 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     expect((await a.status()).gas_spent_today_wei).toBe(String(RESERVED.single * 2n));
     await expect(a.put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
     expect(antd.paid).toEqual(['data', 'data']);
-    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single * 2n), spent_today_atto: '210', daily_gas_cap_wei: String(RESERVED.single * 2n) });
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single * 2n), spent_today_atto: ANT(21), daily_gas_cap_wei: String(RESERVED.single * 2n) });
     // A new day starts both totals again.
     (a as any).day = '2000-01-01';
     await a.put(new Uint8Array(12));
-    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single), spent_today_atto: '120' });
+    expect(await a.status()).toMatchObject({ gas_spent_today_wei: String(RESERVED.single), spent_today_atto: ANT(12) });
   });
 
   it('merkle, when chosen, is quoted, paid and counted in that mode', async () => {
@@ -246,6 +248,28 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const a = new AutonomiArchive({ url, dailyCapAtto: '1000', dailyGasCapWei: '1500' });
     await a.put(new Uint8Array([1]));
     expect(await a.status()).toMatchObject({ spent_today_atto: '90', gas_spent_today_wei: '700' });
+  });
+
+  it('reserves twice the ANT quote: the first mainnet upload paid about 1.65 times its quote', async () => {
+    expect(STORAGE_MARGIN).toEqual({ num: 2n, den: 1n });
+    let posts = 0;
+    const url = await serve((m, p) => {
+      if (p === '/health') return [200, { network: 'default', evm_network: 'arbitrum-one' }];
+      if (p === '/v1/data/cost') return [200, { cost: '100', chunk_count: 3, estimated_gas_cost_wei: '1000', payment_mode: 'single' }];
+      if (p === '/v1/data/public') { posts++; return [200, { address: 'a'.repeat(64) }]; }
+      if (m === 'GET') return [200, { data: Buffer.from([1]).toString('base64') }];
+      return [404, {}];
+    });
+    // The bare quote (100) fits a cap of 150; with the margin (200) it doesn't, so nothing is paid.
+    const tight = new AutonomiArchive({ url, dailyCapAtto: '150', dailyGasCapWei: GAS });
+    expect(await tight.fits(new Uint8Array([1]))).toEqual({ ok: false, reason: 'today\'s storage budget would be exceeded' });
+    await expect(tight.put(new Uint8Array([1]))).rejects.toThrow(/storage budget .* nothing was paid/);
+    expect(posts).toBe(0);
+    // Room for the margin: paid once, and 200 is counted.
+    const roomy = new AutonomiArchive({ url, dailyCapAtto: '200', dailyGasCapWei: GAS });
+    await roomy.put(new Uint8Array([1]));
+    expect(posts).toBe(1);
+    expect(await roomy.status()).toMatchObject({ spent_today_atto: '200' });
   });
 
   it('a flush refused by a cap keeps the index change for the next flush; nothing was paid', async () => {
@@ -283,7 +307,7 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     });
     const f = new AutonomiArchive({ url, dailyCapAtto: '100000', dailyGasCapWei: '2000' });
     await expect(f.put(new Uint8Array([1]))).rejects.toThrow(/500/);
-    expect(await f.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: '1500' });
+    expect(await f.status()).toMatchObject({ spent_today_atto: '200', gas_spent_today_wei: '1500' }); // both with their margins
     await expect(f.put(new Uint8Array([2]))).rejects.toThrow(/gas budget .* nothing was paid/);
     expect(posts).toBe(1);
   });
@@ -294,10 +318,10 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const caps = { url: antd.url, dailyCapAtto: '100000000', dailyGasCapWei: String(RESERVED.single * 2n), ledgerFile };
     await new AutonomiArchive(caps).put(new Uint8Array(10));
     const today = new Date().toISOString().slice(0, 10);
-    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toEqual({ day: today, atto: '100', gas_wei: String(RESERVED.single) });
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toEqual({ day: today, atto: ANT(10), gas_wei: String(RESERVED.single) });
     // A second archive (a restart, or `constellate library run` beside `serve`) sees the first one's spending.
     const again = new AutonomiArchive(caps);
-    expect(await again.status()).toMatchObject({ spent_today_atto: '100', gas_spent_today_wei: String(RESERVED.single) });
+    expect(await again.status()).toMatchObject({ spent_today_atto: ANT(10), gas_spent_today_wei: String(RESERVED.single) });
     await again.put(new Uint8Array(11));
     await expect(new AutonomiArchive(caps).put(new Uint8Array(12))).rejects.toThrow(/gas budget .* nothing was paid/);
     expect(antd.paid).toEqual(['data', 'data']);
@@ -311,7 +335,7 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const home = mkdtempSync(join(tmpdir(), 'constellate-home-'));
     const fromEnv = autonomiFromEnv({ CONSTELLATE_ARCHIVE: 'autonomi', CONSTELLATE_MAINNET_APPROVED: 'yes', CONSTELLATE_AUTONOMI_DAILY_CAP_ATTO: '1000000', CONSTELLATE_AUTONOMI_DAILY_GAS_CAP_WEI: GAS, ANTD_URL: antd.url, CONSTELLATE_HOME: home })!;
     await fromEnv.put(new Uint8Array(15));
-    expect(JSON.parse(readFileSync(join(home, 'autonomi-spend.json'), 'utf8')).atto).toBe('150');
+    expect(JSON.parse(readFileSync(join(home, 'autonomi-spend.json'), 'utf8')).atto).toBe(ANT(15));
   });
 
   it('sends payment_mode as the string "auto" (antd refuses the number 0 with 422)', async () => {
@@ -355,12 +379,13 @@ describe('Autonomi mainnet archive (through antd v0.11)', () => {
     const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '100000', dailyGasCapWei: GAS });
     await expect(a.put(new TextEncoder().encode('hello'))).rejects.toThrow(/not recorded as stored/);
     expect(antd.paid).toEqual(['data']);
-    expect((await a.status()).spent_today_atto).toBe('50');
+    expect((await a.status()).spent_today_atto).toBe(ANT(5));
   });
 
   it('prices before paying and stops at the daily cap', async () => {
     const antd = await antdStandIn();
-    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '5000', dailyGasCapWei: GAS });
+    // 300 bytes are quoted 3000 and reserved 6000: room for one, not two.
+    const a = new AutonomiArchive({ url: antd.url, dailyCapAtto: '10000', dailyGasCapWei: GAS });
     await a.put(new Uint8Array(300));
     await expect(a.put(new Uint8Array(300))).rejects.toThrow(/budget/);
     expect(antd.paid).toEqual(['data']);

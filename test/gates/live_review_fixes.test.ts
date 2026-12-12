@@ -259,7 +259,7 @@ describe('the daily caps never fail open', () => {
     utimesSync(`${ledgerFile}.lock`, old, old);
     await archiveAt(a.url, { ledgerFile }).put(new Uint8Array(10));
     expect(a.paid).toEqual(['data']);
-    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toMatchObject({ atto: '100', gas_wei: '1500' }); // gas reserved with its margin
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toMatchObject({ atto: '200', gas_wei: '1500' }); // ANT and gas reserved with their margins
   }, 20_000);
 
   it('only one waiter takes over a stale lock: while another holds the takeover, the stale lock stays and nothing is paid', async () => {
@@ -287,7 +287,7 @@ describe('the daily caps never fail open', () => {
     writeFileSync(`${ledgerFile}.lock.takeover`, ''); utimesSync(`${ledgerFile}.lock.takeover`, old, old);
     await archiveAt(a.url, { ledgerFile }).put(new Uint8Array(10));
     expect(a.paid).toEqual(['data']);
-    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toMatchObject({ atto: '100' });
+    expect(JSON.parse(readFileSync(ledgerFile, 'utf8'))).toMatchObject({ atto: '200' });
     expect(readdirSync(dirname(ledgerFile)).sort()).toEqual(['autonomi-spend.json']); // no lock, takeover or moved-aside file left
   }, 20_000);
 });
