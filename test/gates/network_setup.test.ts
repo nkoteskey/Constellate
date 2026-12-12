@@ -25,6 +25,11 @@ describe('joining the network from the npm package', () => {
     const desktop = readFileSync(join(import.meta.dirname, '../../desktop/scripts/fetch-x0x.mjs'), 'utf8');
     expect(desktop).toContain(`X0X_VERSION = '${X0X_VERSION}'`);
     for (const [platform, sum] of Object.entries(X0X_SHA256)) expect(desktop, platform).toContain(`'${platform}': '${sum}'`);
+    // CI fetches the same release for the network gate, so a bump that misses the workflow fails here, not in CI.
+    const ci = readFileSync(join(import.meta.dirname, '../../.github/workflows/ci.yml'), 'utf8');
+    const ciVersions = [...ci.matchAll(/x0x\/releases\/download\/v([0-9.]+)\//g)].map((m) => m[1]);
+    expect(ciVersions.length).toBeGreaterThan(0);
+    for (const v of ciVersions) expect(v, 'ci.yml x0x release').toBe(X0X_VERSION);
     expect(hostPlatform('darwin', 'arm64')).toBe('macos-arm64');
     expect(hostPlatform('freebsd', 'x64')).toBeNull();
   });
