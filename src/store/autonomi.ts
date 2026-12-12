@@ -87,6 +87,12 @@ const CALL_TIMEOUT_MS = 60_000;
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 /** Gas is quoted, then paid at the price when the transaction lands: half again as much is reserved. */
 export const GAS_MARGIN = { num: 3n, den: 2n } as const;
+/**
+ * antd's storage quote comes in under what is paid: the first mainnet upload (2026-12-05) cost about 1.65 times its
+ * quote in ANT. Twice the quote is reserved, so the day's real spending stays under the ANT cap.
+ */
+export const STORAGE_MARGIN = { num: 2n, den: 1n } as const;
+const withMargin = (n: bigint, m: { num: bigint; den: bigint }) => (n * m.num + m.den - 1n) / m.den;
 const DIGITS = /^\d+$/;
 
 /** What antd reports it paid, when it reports a whole number; otherwise what was quoted. */
@@ -306,15 +312,14 @@ export class AutonomiArchive implements Archive {
 
   /**
    * The free price of `data`, refused unless antd gave both amounts as whole numbers: a quote that leaves either out
-   * can't be checked against a cap. The gas is reserved with a margin over the quote (GAS_MARGIN).
+   * can't be checked against a cap. Both are reserved with a margin over the quote (STORAGE_MARGIN, GAS_MARGIN).
    */
   private async priced(data: string): Promise<{ cost: bigint; gas: bigint }> {
     const q = await this.call<{ cost?: unknown; estimated_gas_cost_wei?: unknown }>('POST', '/v1/data/cost', { data, payment_mode: this.mode });
     if (typeof q.cost !== 'string' || !DIGITS.test(q.cost) || typeof q.estimated_gas_cost_wei !== 'string' || !DIGITS.test(q.estimated_gas_cost_wei)) {
       throw new BudgetRefused(`autonomi: antd's quote didn't give both the storage cost and the gas as whole numbers (cost ${JSON.stringify(q.cost)}, gas ${JSON.stringify(q.estimated_gas_cost_wei)}), so it can't be checked against the daily caps; nothing was paid`);
     }
-    const g = BigInt(q.estimated_gas_cost_wei);
-    return { cost: BigInt(q.cost), gas: (g * GAS_MARGIN.num + GAS_MARGIN.den - 1n) / GAS_MARGIN.den };
+    return { cost: withMargin(BigInt(q.cost), STORAGE_MARGIN), gas: withMargin(BigInt(q.estimated_gas_cost_wei), GAS_MARGIN) };
   }
 
   /**
@@ -340,8 +345,7 @@ export class AutonomiArchive implements Archive {
     const day = this.reserve(cost, gasReserved);
     const j = await this.call<{ address: string; payment_mode_used?: string; storage_cost_atto?: string; gas_cost_wei?: string }>('POST', '/v1/data/public', { data, payment_mode: this.mode }, UPLOAD_TIMEOUT_MS);
     // Paid: it counts against today's caps whatever the read-back finds. antd v0.11's /v1/data/public reports no
-    // amounts, so the quote (the gas with its margin) is what's counted; if a later antd reports what was actually
-    // paid, that is.
+    // amounts, so the quote with its margins is what's counted; if a later antd reports what was actually paid, that is.
     const paid = paidAmount(j.storage_cost_atto, cost), gas = paidAmount(j.gas_cost_wei, gasReserved);
     this.settle(day, paid - cost, gas - gasReserved);
     this.attoPerByte = Number(paid) / Math.max(1, bytes.length);

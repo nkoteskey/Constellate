@@ -191,8 +191,9 @@ What happens on every upload:
   again before its first payment).
 - It is priced first, for free (`/v1/data/cost`, which quotes both the ANT and
   the estimated gas). A quote without both figures as whole numbers is refused,
-  never counted as zero. The gas is reserved at **1.5×** the quote, since antd's
-  figure is an estimate. If either would pass today's cap, it is refused **before
+  never counted as zero. The ANT is reserved at **2×** the quote (the first
+  mainnet upload paid about 1.65× its ANT quote) and the gas at **1.5×**, since
+  antd's gas figure is an estimate. If either would pass today's cap, it is refused **before
   anything is paid**. The quote counts against the day as soon as it passes,
   so uploads running at once can't pass a cap together, and an upload that
   fails stays counted (a failed upload can still have paid). Both totals are
