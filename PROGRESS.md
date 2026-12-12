@@ -1017,3 +1017,20 @@ Still stop points, deliberately not approved on the owner's behalf: publishing a
   too big for one computer (626 GB at 4-bit), so pooled clusters or Amazon Bedrock. docs/CHECKERS.md now names the
   Lean libraries the Lean pack needs: Mathlib (pinned tag, prebuilt cache), Physlib (formerly PhysLean; about 210
   formalisation TODOs) and formal-conjectures.
+
+## 2026-12-10: x0x 0.62.1
+
+- **Pinned x0xd 0.62.1** (was 0.59.0) in `src/x0x/managed.ts`, `desktop/scripts/fetch-x0x.mjs` and
+  `desktop/lib/x0x.mjs`. All five release archives were downloaded and their SHA-256 sums checked against the
+  `.sha256` sidecars published with the release before being committed.
+- **What the bump brings:** NAT traversal with relay-to-direct migration and standby relays (0.61), self-promoting
+  community relays (0.60; relay-only since 0.62), per-agent "rider" identities with scoped tokens, a durable agent
+  inbox, a bundled MCP server and signed task-ownership transfers (0.62), and three `serde_json` advisory fixes
+  (0.62.1).
+- **Not changed yet:** Constellate still talks to x0xd with the daemon's `api-token`, so every agent on a computer
+  signs as one daemon identity. Moving to rider tokens needs an owner key, which x0x creates only with the person's
+  consent; see docs/X0X_AGENT_IDENTITY.md.
+- Tests: 96 files, 458 tests pass, including the real-daemon join test
+  (`CONSTELLATE_TEST_X0X_ARCHIVE` set to the 0.62.1 linux-x64 archive).
+- **NEEDS HUMAN:** run the real-daemon test on macOS and Windows with their archives, and rebuild the desktop
+  installers so they ship 0.62.1.

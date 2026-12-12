@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const X0X_VERSION = '0.59.0';
+export const X0X_VERSION = '0.62.1';
 const INSTANCE = 'constellate';
 
 /** A TOML string: literal ('…') unless the value contains a quote, then an escaped basic string. */
