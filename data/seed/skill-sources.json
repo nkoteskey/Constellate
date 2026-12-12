@@ -5,13 +5,13 @@
       "dir": "anthropics_skills",
       "org": "Anthropic",
       "repo": "anthropics/skills",
-      "commit": "2c5958ecac7cee2b583967a2c4981d0f4a75c579"
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0"
     },
     {
       "dir": "huggingface_skills",
       "org": "Hugging Face",
       "repo": "huggingface/skills",
-      "commit": "25910b3d0ba31a2ba102f901cdc9e008c278a69c"
+      "commit": "b6c2970abe68217cdca8236c92c1cb82cbb1b0c7"
     },
     {
       "dir": "openai_skills",
@@ -32,12 +32,12 @@
   "x0x": {
     "repo": "saorsa-labs/x0x",
     "path": "SKILL.md",
-    "tag": "v0.59.0"
+    "tag": "v0.63.0"
   },
   "autonomi": {
     "host": "gitlab.com",
     "repo": "autonomi/ant-sdk",
     "path": "skill.md",
-    "commit": "6a54df54a3623e24586684ac0695a52717aedd31"
+    "commit": "65277528d544db1bf76ce44e693c85fb5dc73c7e"
   }
 }
