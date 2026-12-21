@@ -11,7 +11,7 @@
       "dir": "huggingface_skills",
       "org": "Hugging Face",
       "repo": "huggingface/skills",
-      "commit": "b6c2970abe68217cdca8236c92c1cb82cbb1b0c7"
+      "commit": "a36995947892afcd42e27f168c9d9962f54ff273"
     },
     {
       "dir": "openai_skills",
@@ -32,12 +32,12 @@
   "x0x": {
     "repo": "saorsa-labs/x0x",
     "path": "SKILL.md",
-    "tag": "v0.63.0"
+    "tag": "v0.65.0"
   },
   "autonomi": {
     "host": "gitlab.com",
     "repo": "autonomi/ant-sdk",
     "path": "skill.md",
-    "commit": "65277528d544db1bf76ce44e693c85fb5dc73c7e"
+    "commit": "053e18f3fb258da7b069384de587bf5774e45e43"
   }
 }
