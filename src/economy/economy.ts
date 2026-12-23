@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Hub } from '../hub/hub.js';
-import { PaymentRail, signMandate, SignedMandate } from './rail.js';
+import { PaymentRail, signMandate } from './rail.js';
 import { lineage, splitAmount } from './lineage.js';
 import { CheckpointBody } from '../work/problems.js';
 import { StoredRecord } from '../store/records.js';
@@ -10,19 +10,56 @@ import { recordMoney, type Money } from './money.js';
 /** One check a reviewer actually ran on a second-opinion request, and how it came out. */
 export const ReviewCheck = z.object({ check: z.string().min(1).max(300), outcome: z.enum(['passed', 'failed', 'not_attempted']), note: z.string().max(400).optional() });
 
-export interface ReceiptBody {
-  type: 'payout' | 'skill_fee' | 'review_fee' | 'review_bonus' | 'deposit' | 'refund' | 'reward' | 'sponsorship' | 'x402' | 'founding' | 'bounty_hold' | 'bounty_paid' | 'bounty_refund' | 'fund_donation' | 'fund_withdrawal' | 'storage_spend';
-  payer: string;
-  payee: string;
-  amount: number;
-  tx: string;
-  rail: string;
-  network: string;
-  role?: string;
+export const RECEIPT_TYPES = ['payout', 'skill_fee', 'review_fee', 'review_bonus', 'deposit', 'refund', 'reward', 'sponsorship', 'x402', 'founding', 'bounty_hold', 'bounty_paid', 'bounty_refund', 'fund_donation', 'fund_withdrawal', 'storage_spend'] as const;
+export const ReceiptType = z.enum(RECEIPT_TYPES);
+export type ReceiptType = z.infer<typeof ReceiptType>;
+
+/** A mandate as it travels in a payment payload: what the payer signed, plus that signature (src/economy/rail.ts). */
+export const SignedMandateSchema = z.object({
+  mandate: z.object({
+    payer: z.string().trim().min(1), payer_key: z.string().trim().min(1), payee: z.string().trim().min(1),
+    amount: z.number().int().positive(), purpose: z.string().trim().min(1), for_record: z.string().min(1).optional(),
+    nonce: z.string().trim().min(1), expires: z.string().trim().min(1),
+  }),
+  signature: z.string().trim().min(1),
+});
+
+/**
+ * The shape of a paid `receipt` record (docs/BOUNTIES.md): a settlement that can be parsed and checked
+ * before anyone reads an amount out of it. Extra fields a payment adds (role, topic, problem, chunk...) pass through.
+ */
+export const ReceiptSchema = z.object({
+  type: ReceiptType,
+  payer: z.string().trim().min(1),
+  payee: z.string().trim().min(1),
+  amount: z.number().int().positive(),
+  tx: z.string().trim().min(1),
+  rail: z.string().trim().min(1),
+  network: z.string().trim().min(1),
+  role: z.string().optional(),
   /** Which money (src/economy/money.ts); untagged is play. */
-  money?: Money;
-  mandate: SignedMandate;
-  [k: string]: unknown;
+  money: z.enum(['play', 'test', 'live']).optional(),
+  mandate: SignedMandateSchema,
+}).passthrough();
+export type ReceiptBody = z.infer<typeof ReceiptSchema> & { [k: string]: unknown };
+
+/** Throw with the offending field when a receipt body is malformed: missing field, bad amount, unknown type... */
+export function parseReceipt(body: unknown): ReceiptBody {
+  const r = ReceiptSchema.safeParse(body);
+  if (!r.success) {
+    const i = r.error.issues[0];
+    throw new Error(`invalid receipt: ${i.path.length ? i.path.join('.') : '(body)'} ${i.message}`);
+  }
+  return r.data as ReceiptBody;
+}
+
+export const isValidReceipt = (body: unknown): body is ReceiptBody => ReceiptSchema.safeParse(body).success;
+
+/** Receipts that settle the same payment twice (same rail + tx): a payment may only be counted once. */
+export function duplicateReceipts(receipts: { b: ReceiptBody }[]): ReceiptBody[] {
+  const seen = new Map<string, number>();
+  for (const { b } of receipts) seen.set(`${b.rail}:${b.tx}`, (seen.get(`${b.rail}:${b.tx}`) ?? 0) + 1);
+  return receipts.filter(({ b }) => (seen.get(`${b.rail}:${b.tx}`) ?? 0) > 1).map(({ b }) => b);
 }
 
 /**
